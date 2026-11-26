@@ -1,0 +1,83 @@
+// Numeric pose checks for every exercise. Usage: node check-kin.js <atlas folder>
+const path = process.argv[2];
+require(path + '/body.js'); require(path + '/kin.js'); require(path + '/data.js');
+const K = globalThis.KIN, D = globalThis.ATLAS_DATA, { BODY, v } = K;
+let fails = 0;
+const bad = (m) => { fails++; console.log('  FAIL', m); };
+
+function common(key, ex, prep) {
+  let fPrev = null, maxSwing = 0;
+  for (let i = 0; i <= 40; i++) {
+    const s = i / 40, p = K.pose(s, prep), r = p.sides[1];
+    if (Math.abs(v.len(v.sub(r.E, r.S)) - BODY.upperArm) > 1e-4) bad('upper arm length at ' + s);
+    if (Math.abs(v.len(v.sub(r.W, r.E)) - BODY.forearm) > 1e-4) bad('forearm length at ' + s + ' (hand cannot reach the bar)');
+    if (Math.abs(r.W[1] - p.bar[1]) > 1e-9 || Math.abs(r.W[0] - ex.kin.gripHalf) > 1e-9) bad('wrist off the bar at ' + s);
+    if (K.torsoRadius(K.toLocal(p.fr, r.E)) < 1.2) bad('elbow inside the torso at ' + s);
+    // the elbow's flexion plane must not spin suddenly around the humerus (it would twist the arm skin)
+    const u = v.norm(v.sub(r.E, r.S)), w = v.norm(v.sub(r.W, r.E));
+    const f = v.norm(v.sub(w, v.mul(u, v.dot(w, u))));
+    if (fPrev) { const a = v.deg(Math.acos(Math.max(-1, Math.min(1, v.dot(f, fPrev))))); if (a > maxSwing) maxSwing = a; }
+    fPrev = f;
+  }
+  console.log('  max swing of the elbow plane between phases: ' + maxSwing.toFixed(1) + '°');
+  if (maxSwing > 15) bad('elbow flexion plane swings ' + maxSwing.toFixed(1) + '° between adjacent phases');
+  // scapula first: the elbow barely bends while the shoulder does most of its travel
+  const e0 = K.pose(0, prep).angles.elbow;
+  for (let i = 0; i <= 12; i++) {
+    const s = i * prep.s0 / 8;
+    if (K.depression(s, prep.s0) <= 0.7 && Math.abs(K.pose(s, prep).angles.elbow - e0) > 6) bad('elbow bends before the scapula at ' + s.toFixed(3));
+  }
+}
+
+function pulldown(ex, prep) {
+  let prevEy = 9;
+  for (let i = 0; i <= 20; i++) {
+    const s = i / 20, p = K.pose(s, prep), r = p.sides[1];
+    if (r.E[1] > prevEy + 1e-6) bad('elbow not descending at ' + s); prevEy = r.E[1];
+    const dy = p.bar[1] - p.head[1];
+    if (Math.abs(dy) < BODY.headR[1] + 0.02) { const c = p.bar[2] - (p.head[2] + BODY.headR[2]); if (c < 0.015) bad('bar hits the face at ' + s + ' (' + c.toFixed(3) + ')'); }
+  }
+  const b = K.pose(1, prep), rb = b.sides[1], El = K.toLocal(b.fr, rb.E), Wl = K.toLocal(b.fr, [0, b.bar[1], b.bar[2]]);
+  const fa = v.norm(v.sub(rb.W, rb.E)), tilt = v.deg(Math.acos(fa[1]));
+  console.log('  bottom: forearm tilt ' + tilt.toFixed(1) + '°, elbow x ' + rb.E[0].toFixed(3) + ', hand x ' + rb.W[0].toFixed(3) + ', bar local y ' + Wl[1].toFixed(3));
+  if (tilt > 30) bad('forearm too far from vertical at the bottom');
+  if (rb.W[0] - rb.E[0] > 0.12) bad('elbow tucked too far inside the hand');
+  if (El[2] < -0.16) bad('elbow behind the torso');
+  if (Wl[1] < 0.40 || Wl[1] > 0.53) bad('bar not at the upper chest');
+  if (K.torsoRadius(Wl) < 1.0) bad('bar inside the chest');
+}
+
+function row(ex, prep) {
+  const L = ex.kin.legs, thigh = v.norm(L.thigh), hipToKnee = 0.452;   // the model's thigh length
+  const kneeTop = [0, BODY.hipY + thigh[1] * hipToKnee + 0.075, thigh[2] * hipToKnee];
+  let prevEz = 9;
+  for (let i = 0; i <= 20; i++) {
+    const s = i / 20, p = K.pose(s, prep), r = p.sides[1];
+    if (r.E[2] > prevEz + 1e-6) bad('elbow not travelling back at ' + s); prevEz = r.E[2];
+    if (Math.abs(p.bar[2] - kneeTop[2]) < 0.12 && p.bar[1] - kneeTop[1] < 0.04) bad('bar hits the knees at ' + s);
+    if (Math.abs(p.angles.lean) > 12) bad('torso leans too much at ' + s);
+  }
+  const b = K.pose(1, prep), rb = b.sides[1], El = K.toLocal(b.fr, rb.E), Wl = K.toLocal(b.fr, [0, b.bar[1], b.bar[2]]);
+  const pulley = [0, ex.kin.lowPulley[0], ex.kin.lowPulley[1]];
+  const cable = v.norm(v.sub(pulley, [0, b.bar[1], b.bar[2]])), fa = v.norm(v.sub(rb.W, rb.E));
+  const off = v.deg(Math.acos(Math.max(-1, Math.min(1, v.dot(fa, cable)))));
+  console.log('  finish: forearm ' + off.toFixed(1) + '° off the cable line, elbow local z ' + El[2].toFixed(3) + ', elbow y ' + rb.E[1].toFixed(3) + ' vs shoulder ' + rb.S[1].toFixed(3) + ', bar local y ' + Wl[1].toFixed(3));
+  if (off > 25) bad('forearm not in line with the cable at the finish');
+  if (El[2] > -0.08) bad('elbow does not end behind the torso');
+  if (rb.E[1] > rb.S[1] - 0.03) bad('elbow not below the shoulder at the finish');
+  if (K.torsoRadius(Wl) < 1.0) bad('bar inside the abdomen');
+  if (Wl[1] < 0.22 || Wl[1] > 0.36) bad('bar not at the lower chest / upper abdomen');
+  const a = K.pose(0, prep);
+  console.log('  start: elbow flexion ' + a.angles.elbow.toFixed(1) + '°, lean ' + a.angles.lean.toFixed(1) + '°, scapula border ' + a.sides[1].sc.spineRoot[0].toFixed(3) + ' → ' + rb.sc.spineRoot[0].toFixed(3) + ' m from the spine');
+  if (a.sides[1].sc.spineRoot[0] - rb.sc.spineRoot[0] < 0.03) bad('shoulder blades barely move toward the spine');
+}
+
+Object.keys(D.exercises).forEach((key) => {
+  const ex = D.exercises[key], prep = K.prepare(ex.kin), before = fails;
+  console.log(key + ': travel ' + prep.travel.toFixed(3) + ' m');
+  common(key, ex, prep);
+  (ex.kin.type === 'row' ? row : pulldown)(ex, prep);
+  console.log(fails === before ? '  OK' : '  ' + (fails - before) + ' FAILS');
+});
+console.log(fails ? fails + ' FAILS IN TOTAL' : 'ALL OK');
+process.exitCode = fails ? 1 : 0;

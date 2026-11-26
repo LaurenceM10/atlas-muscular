@@ -1,0 +1,268 @@
+/* Atlas Muscular — pure kinematics (no rendering).
+   Units: metres. World: x = the figure's left, y = up, z = the direction the figure faces.
+   Torso frame: origin between the hips, y along the spine. */
+(function (root) {
+  'use strict';
+
+  const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const len = (a) => Math.sqrt(dot(a, a));
+  const norm = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const lerp3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+  const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
+  const smooth = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
+  const deg = (r) => (r * 180) / Math.PI;
+  const rad = (d) => (d * Math.PI) / 180;
+
+  /* Proportions of a seated adult of about 1.78 m. */
+  const BODY = {
+    hipY: 0.55, hipHalf: 0.09,
+    upperArm: 0.32,          // shoulder → elbow
+    forearm: 0.33,           // elbow → centre of the grip
+    shoulderHalf: 0.19, shoulderY: 0.49,
+    chestZ: 0.12,
+    headC: [0, 0.745, 0.02], headR: [0.078, 0.108, 0.096],
+    n: 2.6,                  // superellipse exponent of the torso
+    // [y, half-width a, half-depth b, centre z]
+    profile: [
+      [-0.10, 0.150, 0.108, -0.005],
+      [0.00, 0.168, 0.116, -0.004],
+      [0.09, 0.152, 0.102, 0.002],
+      [0.17, 0.140, 0.095, 0.008],
+      [0.27, 0.152, 0.104, 0.012],
+      [0.37, 0.166, 0.114, 0.012],
+      [0.44, 0.166, 0.112, 0.006],
+      [0.49, 0.150, 0.096, 0.000],
+      [0.53, 0.092, 0.078, -0.004],
+      [0.57, 0.058, 0.062, 0.000],
+      [0.63, 0.050, 0.056, 0.006],
+      [0.69, 0.036, 0.042, 0.012]
+    ]
+  };
+
+  /* When the real body (body.js) is loaded, its measurements replace the ones above. */
+  if (root.ATLAS_BODY && root.ATLAS_BODY.meta && root.ATLAS_BODY.meta.kin) {
+    const k = root.ATLAS_BODY.meta.kin;
+    for (const key in k) BODY[key] = k[key];
+  }
+
+  function section(y) {
+    const P = BODY.profile, n = P.length;
+    if (y <= P[0][0]) return { a: P[0][1], b: P[0][2], zc: P[0][3] };
+    if (y >= P[n - 1][0]) return { a: P[n - 1][1], b: P[n - 1][2], zc: P[n - 1][3] };
+    let i = 0;
+    while (y > P[i + 1][0]) i++;
+    const p0 = P[Math.max(0, i - 1)], p1 = P[i], p2 = P[i + 1], p3 = P[Math.min(n - 1, i + 2)];
+    const t = (y - p1[0]) / (p2[0] - p1[0]);
+    const cr = (k) => {
+      const m1 = (p2[k] - p0[k]) / (p2[0] - p0[0] || 1) * (p2[0] - p1[0]);
+      const m2 = (p3[k] - p1[k]) / (p3[0] - p1[0] || 1) * (p2[0] - p1[0]);
+      const t2 = t * t, t3 = t2 * t;
+      return (2 * t3 - 3 * t2 + 1) * p1[k] + (t3 - 2 * t2 + t) * m1 + (-2 * t3 + 3 * t2) * p2[k] + (t3 - t2) * m2;
+    };
+    return { a: cr(1), b: cr(2), zc: cr(3) };
+  }
+
+  /* Radius normalised to the torso surface (1 = on the skin). */
+  function torsoRadius(p) {
+    const s = section(p[1]), n = BODY.n;
+    return Math.pow(Math.pow(Math.abs(p[0]) / s.a, n) + Math.pow(Math.abs(p[2] - s.zc) / s.b, n), 1 / n);
+  }
+
+  /* Pushes a point (torso frame) out until it sits `off` metres outside the torso. */
+  function pushOut(p, off) {
+    const s = section(p[1]), n = BODY.n;
+    const dx = p[0], dz = p[2] - s.zc;
+    const r = Math.pow(Math.pow(Math.abs(dx) / s.a, n) + Math.pow(Math.abs(dz) / s.b, n), 1 / n);
+    const target = 1 + off / ((s.a + s.b) / 2);
+    if (r >= target) return p;
+    if (r < 1e-4) return [0, p[1], s.zc - s.b * target];
+    const k = target / r;
+    return [dx * k, p[1], s.zc + dz * k];
+  }
+
+  function surf(x, y, off, sign) {
+    const s = section(y), n = BODY.n;
+    const q = Math.min(1, Math.abs(x) / s.a);
+    const dz = s.b * Math.pow(Math.max(0, 1 - Math.pow(q, n)), 1 / n);
+    const xx = Math.sign(x) * Math.min(Math.abs(x), s.a);
+    return pushOut([xx, y, s.zc + sign * dz], off || 0);
+  }
+  const backSurf = (x, y, off) => surf(x, y, off, -1);
+  const frontSurf = (x, y, off) => surf(x, y, off, 1);
+
+  function frame(lean) {
+    const c = Math.cos(lean), s = Math.sin(lean);
+    return { o: [0, BODY.hipY, 0], R: [1, 0, 0], U: [0, c, -s], F: [0, s, c] };
+  }
+  const toWorld = (fr, p) => add(fr.o, add(mul(fr.R, p[0]), add(mul(fr.U, p[1]), mul(fr.F, p[2]))));
+  const dirWorld = (fr, p) => add(mul(fr.R, p[0]), add(mul(fr.U, p[1]), mul(fr.F, p[2])));
+  const toLocal = (fr, w) => { const d = sub(w, fr.o); return [dot(d, fr.R), dot(d, fr.U), dot(d, fr.F)]; };
+
+  /* Two-bone IK: the elbow lands on the S–W circle at the point closest to the `pole` direction. */
+  function solveElbow(S, W, L1, L2, pole) {
+    const d = sub(W, S), c = Math.min(len(d), L1 + L2 - 1e-5), nrm = norm(d);
+    const a = (L1 * L1 - L2 * L2 + c * c) / (2 * c);
+    const h = Math.sqrt(Math.max(0, L1 * L1 - a * a));
+    const p = norm(sub(pole, mul(nrm, dot(pole, nrm))));
+    return add(add(S, mul(nrm, a)), mul(p, h));
+  }
+
+  /* Centre of the glenohumeral joint in the torso frame. */
+  /* Scapular depression: at first the shoulder drops as fast as the bar, so the arm stays straight;
+     the elbow starts to bend once the shoulder has nearly finished dropping. */
+  function depression(s, s0) {
+    const d = s / s0;
+    if (d <= 0.7) return d;
+    const x = Math.min(1, (d - 0.7) / 0.6);
+    return 0.7 + 0.6 * (x - x * x / 2);
+  }
+  function gleno(s, side, k, s0) {
+    const sc = k.scap;
+    const dep = depression(s, s0);
+    const ret = smooth((s - 0.15) / 0.85);    // retraction comes at the end
+    return [
+      side * (BODY.shoulderHalf - sc.medialTop * (1 - dep)),
+      BODY.shoulderY + lerp(sc.elevTop, -sc.deprBot, dep),
+      (BODY.shoulderZ || 0) + lerp(sc.protTop, -sc.retrBot, ret)
+    ];
+  }
+
+  /* Scapula landmarks (torso frame). It rotates upward about the glenoid. */
+  const SCAP = {
+    acromion: [0.022, 0.042, -0.012],
+    spineLat: [-0.030, 0.030, -0.050],
+    spineRoot: [-0.105, 0.012, -0.070],
+    supAngle: [-0.095, 0.055, -0.060],
+    infAngle: [-0.085, -0.125, -0.070],
+    fossa: [-0.060, -0.050, -0.070]
+  };
+  /* abd: how far the medial border moves away from (+) or toward (−) the spine, in metres (protraction / retraction). */
+  function scapula(G, side, upRot, abd) {
+    const c = Math.cos(upRot), s = Math.sin(upRot), out = {}, ab = abd || 0;
+    for (const key in SCAP) {
+      const r = SCAP[key], slide = key === 'acromion' ? 0 : key === 'spineLat' ? ab * 0.5 : ab;
+      const p = [G[0] + side * (r[0] * c - r[1] * s + slide), G[1] + r[0] * s + r[1] * c, G[2] + r[2]];
+      out[key] = (key === 'acromion') ? p : (key === 'spineLat' ? pushOut(p, 0.012) : backSurf(p[0], p[1], 0.008));
+    }
+    return out;
+  }
+
+  function preparePull(k) {
+    const L1 = BODY.upperArm, L2 = BODY.forearm;
+    /* The bar finishes in front of the chest at the requested height: the torso is measured right there. */
+    const sec = section(k.barBotY);
+    const barBot = toWorld(frame(rad(k.leanBot)), [0, k.barBotY, sec.zc + sec.b + k.barClear]);
+    const S0 = toWorld(frame(rad(k.leanTop)), gleno(0, 1, k, 1));
+    const reach = k.reachTop * (L1 + L2);
+    const dx = k.gripHalf - S0[0], dz = k.pulleyZ - S0[2];
+    const barTop = [0, S0[1] + Math.sqrt(reach * reach - dx * dx - dz * dz), k.pulleyZ];
+    const travel = barTop[1] - barBot[1];
+    return { k, barTop, barBot, travel, s0: (k.scap.elevTop + k.scap.deprBot) / travel };
+  }
+
+  function poleAt(s, side, k) {
+    const P = k.pole;
+    const p = s < 0.5 ? lerp3(P[0], P[1], s / 0.5) : lerp3(P[1], P[2], (s - 0.5) / 0.5);
+    return [p[0] * side, p[1], p[2]];
+  }
+
+  /* Pulldown: s = 0 at the top (lats stretched) … 1 at the bottom (bar at the chest). */
+  function posePull(s, prep) {
+    const k = prep.k, L1 = BODY.upperArm, L2 = BODY.forearm;
+    const lean = rad(lerp(k.leanTop, k.leanBot, smooth(s)));
+    const fr = frame(lean);
+    /* The bar descends at a steady rate; it moves toward the chest late, once the torso has leaned back. */
+    const bar = [0, lerp(prep.barTop[1], prep.barBot[1], s), lerp(prep.barTop[2], prep.barBot[2], smooth(s))];
+    const upRot = rad(lerp(k.scap.upRotTop, k.scap.upRotBot, smooth(s / 0.85)));
+    const out = { s, lean, fr, bar, sides: {}, head: toWorld(fr, BODY.headC), upRot };
+    for (const side of [-1, 1]) {
+      const G = gleno(s, side, k, prep.s0);
+      const S = toWorld(fr, G);
+      const W = [side * k.gripHalf, bar[1], bar[2]];
+      const E = solveElbow(S, W, L1, L2, dirWorld(fr, poleAt(s, side, k)));
+      out.sides[side] = { side, G, S, E, W, sc: scapula(G, side, upRot) };
+    }
+    const r = out.sides[1];
+    const down = mul(fr.U, -1);
+    const hum = norm(sub(r.E, r.S));
+    out.angles = {
+      shoulder: deg(Math.acos(Math.max(-1, Math.min(1, dot(hum, down))))),
+      elbow: 180 - deg(Math.acos(Math.max(-1, Math.min(1, dot(norm(sub(r.S, r.E)), norm(sub(r.W, r.E))))))),
+      lean: deg(lean)
+    };
+    return out;
+  }
+
+  /* ---------- seated row: the bar travels almost horizontally toward the abdomen ---------- */
+  function glenoRow(s, side, k, s0) {
+    const sc = k.scap, r = depression(s, s0);     // scapular retraction leads the elbow
+    return [
+      side * (BODY.shoulderHalf + lerp(sc.start[0], sc.end[0], r)),
+      BODY.shoulderY + lerp(sc.start[1], sc.end[1], r),
+      (BODY.shoulderZ || 0) + lerp(sc.start[2], sc.end[2], r)
+    ];
+  }
+  function prepareRow(k) {
+    const L1 = BODY.upperArm, L2 = BODY.forearm, sec = section(k.barEndY);
+    const barEnd = toWorld(frame(rad(k.leanEnd)), [0, k.barEndY, sec.zc + sec.b + k.barClear]);
+    const S0 = toWorld(frame(rad(k.leanStart)), glenoRow(0, 1, k, 1));
+    const reach = k.reachStart * (L1 + L2), y0 = barEnd[1] + (k.barRise || 0);
+    const dx = k.gripHalf - S0[0], dy = y0 - S0[1];
+    const barStart = [0, y0, S0[2] + Math.sqrt(reach * reach - dx * dx - dy * dy)];
+    const travel = len(sub(barStart, barEnd));
+    return { k, barTop: barStart, barBot: barEnd, travel, s0: Math.abs(k.scap.start[2] - k.scap.end[2]) / travel };
+  }
+  /* Row: s = 0 arms straight (shoulder blades apart) … 1 bar at the abdomen (shoulder blades together). */
+  function poseRow(s, prep) {
+    const k = prep.k, L1 = BODY.upperArm, L2 = BODY.forearm;
+    const lean = rad(lerp(k.leanStart, k.leanEnd, smooth(s)));
+    const fr = frame(lean);
+    const bar = lerp3(prep.barTop, prep.barBot, s);
+    const lead = depression(s, prep.s0);
+    const upRot = rad(lerp(k.scap.upRotStart, k.scap.upRotEnd, smooth(s)));
+    const abd = lerp(k.scap.abdStart, k.scap.abdEnd, lead);
+    const out = { s, lean, fr, bar, sides: {}, head: toWorld(fr, BODY.headC), upRot };
+    for (const side of [-1, 1]) {
+      const G = glenoRow(s, side, k, prep.s0);
+      const S = toWorld(fr, G);
+      const W = [side * k.gripHalf, bar[1], bar[2]];
+      const E = solveElbow(S, W, L1, L2, dirWorld(fr, poleAt(s, side, k)));
+      out.sides[side] = { side, G, S, E, W, sc: scapula(G, side, upRot, abd) };
+    }
+    const r = out.sides[1], down = mul(fr.U, -1), hum = norm(sub(r.E, r.S));
+    out.angles = {
+      shoulder: deg(Math.acos(Math.max(-1, Math.min(1, dot(hum, down))))),
+      elbow: 180 - deg(Math.acos(Math.max(-1, Math.min(1, dot(norm(sub(r.S, r.E)), norm(sub(r.W, r.E))))))),
+      lean: deg(lean)
+    };
+    return out;
+  }
+
+  const prepare = (k) => (k.type === 'row' ? prepareRow(k) : preparePull(k));
+  const pose = (s, prep) => (prep.k.type === 'row' ? poseRow(s, prep) : posePull(s, prep));
+
+  /* Time (0..1 of the cycle) → phase and s. */
+  function timeline(t, tempo) {
+    const T = tempo.con + tempo.hold + tempo.ecc + tempo.stretch;
+    let x = (((t % 1) + 1) % 1) * T;
+    const ease = (u) => 0.5 - 0.5 * Math.cos(Math.PI * clamp01(u));
+    if (x < tempo.con) return { phase: 'con', u: x / tempo.con, s: ease(x / tempo.con) };
+    x -= tempo.con;
+    if (x < tempo.hold) return { phase: 'hold', u: x / tempo.hold, s: 1 };
+    x -= tempo.hold;
+    if (x < tempo.ecc) return { phase: 'ecc', u: x / tempo.ecc, s: 1 - ease(x / tempo.ecc) };
+    x -= tempo.ecc;
+    return { phase: 'stretch', u: x / tempo.stretch, s: 0 };
+  }
+
+  root.KIN = {
+    BODY, section, torsoRadius, pushOut, backSurf, frontSurf, frame, toWorld, dirWorld, toLocal,
+    solveElbow, gleno, depression, scapula, prepare, pose, timeline,
+    v: { add, sub, mul, dot, cross, len, norm, lerp, lerp3, clamp01, smooth, deg, rad }
+  };
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -1,0 +1,5 @@
+# frozen copy of the reference version and local settings
+referencia-v1/
+.claude/
+preview.html
+.DS_Store

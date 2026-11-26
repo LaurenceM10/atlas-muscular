@@ -1,0 +1,266 @@
+/* Atlas Muscular — data. Adding an exercise = adding an entry to `exercises`. UI text is in Spanish. */
+(function (root) {
+  'use strict';
+
+  /* Anatomy shared by every exercise. */
+  const muscles = {
+    latU: { name: 'Dorsal ancho · fibras torácicas', short: 'Dorsal (alto)', latin: 'Latissimus dorsi', origin: 'Apófisis espinosas T7–T12', insertion: 'Surco intertubercular del húmero', labelSide: -1 },
+    latM: { name: 'Dorsal ancho · fibras lumbares', short: 'Dorsal (medio)', latin: 'Latissimus dorsi', origin: 'Fascia toracolumbar (L1–L5)', insertion: 'Surco intertubercular del húmero', labelSide: -1 },
+    latL: { name: 'Dorsal ancho · fibras ilíacas', short: 'Dorsal (bajo)', latin: 'Latissimus dorsi', origin: 'Cresta ilíaca posterior y costillas 9–12', insertion: 'Surco intertubercular del húmero', labelSide: -1 },
+    teres: { name: 'Redondo mayor', short: 'Redondo mayor', latin: 'Teres major', origin: 'Ángulo inferior de la escápula', insertion: 'Labio medial del surco intertubercular', labelSide: -1 },
+    trapL: { name: 'Trapecio inferior', short: 'Trapecio inf.', latin: 'Trapezius, pars ascendens', origin: 'Apófisis espinosas T4–T12', insertion: 'Espina de la escápula (extremo medial)', labelSide: 1 },
+    trapM: { name: 'Trapecio medio', short: 'Trapecio medio', latin: 'Trapezius, pars transversa', origin: 'Apófisis espinosas C7–T3', insertion: 'Acromion y espina de la escápula', labelSide: 1 },
+    trapU: { name: 'Trapecio superior', short: 'Trapecio sup.', latin: 'Trapezius, pars descendens', origin: 'Occipital y ligamento nucal', insertion: 'Tercio lateral de la clavícula', labelSide: 1 },
+    rhomb: { name: 'Romboides', short: 'Romboides', latin: 'Rhomboideus major et minor', origin: 'Apófisis espinosas C7–T5', insertion: 'Borde medial de la escápula', labelSide: 1, deep: true },
+    infra: { name: 'Infraespinoso', short: 'Infraespinoso', latin: 'Infraspinatus', origin: 'Fosa infraespinosa de la escápula', insertion: 'Tubérculo mayor del húmero', labelSide: 1 },
+    deltP: { name: 'Deltoides posterior', short: 'Deltoides post.', latin: 'Deltoideus, pars spinalis', origin: 'Espina de la escápula', insertion: 'Tuberosidad deltoidea del húmero', labelSide: 1 },
+    deltM: { name: 'Deltoides medio', short: 'Deltoides medio', latin: 'Deltoideus, pars acromialis', origin: 'Acromion', insertion: 'Tuberosidad deltoidea del húmero', labelSide: 1 },
+    deltA: { name: 'Deltoides anterior', short: 'Deltoides ant.', latin: 'Deltoideus, pars clavicularis', origin: 'Tercio lateral de la clavícula', insertion: 'Tuberosidad deltoidea del húmero', labelSide: -1 },
+    biceps: { name: 'Bíceps braquial', short: 'Bíceps', latin: 'Biceps brachii', origin: 'Tubérculo supraglenoideo y apófisis coracoides', insertion: 'Tuberosidad del radio', labelSide: 1 },
+    brach: { name: 'Braquial', short: 'Braquial', latin: 'Brachialis', origin: 'Mitad distal de la cara anterior del húmero', insertion: 'Tuberosidad del cúbito', labelSide: -1 },
+    brad: { name: 'Braquiorradial', short: 'Braquiorradial', latin: 'Brachioradialis', origin: 'Cresta supracondílea lateral del húmero', insertion: 'Apófisis estiloides del radio', labelSide: 1 },
+    triceps: { name: 'Tríceps · cabeza larga', short: 'Tríceps (c. larga)', latin: 'Triceps brachii, caput longum', origin: 'Tubérculo infraglenoideo de la escápula', insertion: 'Olécranon', labelSide: -1 },
+    forearm: { name: 'Flexores del antebrazo', short: 'Flexores antebrazo', latin: 'Mm. flexores antebrachii', origin: 'Epicóndilo medial del húmero', insertion: 'Carpo y falanges', labelSide: -1 },
+    pec: { name: 'Pectoral mayor · porción esternocostal', short: 'Pectoral mayor', latin: 'Pectoralis major, pars sternocostalis', origin: 'Esternón y cartílagos costales 1–6', insertion: 'Labio lateral del surco intertubercular', labelSide: 1 },
+    erector: { name: 'Erectores espinales', short: 'Erectores', latin: 'Erector spinae', origin: 'Sacro, cresta ilíaca y apófisis espinosas lumbares', insertion: 'Costillas y vértebras torácicas', labelSide: 1 },
+    abs: { name: 'Recto abdominal', short: 'Recto abdominal', latin: 'Rectus abdominis', origin: 'Pubis', insertion: 'Cartílagos costales 5–7 y apófisis xifoides', labelSide: -1 }
+  };
+
+  const tiers = {
+    3: { label: 'Motor principal', hint: 'Hace el movimiento' },
+    2: { label: 'Sinergista', hint: 'Ayuda al motor principal' },
+    1: { label: 'Apoyo y estabilización', hint: 'Sostiene la postura o aporta poco' },
+    0: { label: 'Casi no participa', hint: '' }
+  };
+
+  const sources = {
+    andersen2014: {
+      cite: 'Andersen V. et al. (2014). Effects of grip width on muscle strength and activation in the lat pull-down. J Strength Cond Res 28(4).',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/24662157/',
+      what: '15 hombres, 6RM, agarre prono a 1×, 1,5× y 2× la distancia biacromial.'
+    },
+    lusk2010: {
+      cite: 'Lusk S.J., Hale B., Russell D. (2010). Grip width and forearm orientation effects on muscle activity during the lat pull-down. J Strength Cond Res 24(7):1895–1900.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/20543740/',
+      what: '12 hombres, 70% de 1RM, diseño 2×2: ancho × orientación del antebrazo.'
+    },
+    signorile2002: {
+      cite: 'Signorile J.F., Zink A., Szwed S. (2002). A comparative electromyographical investigation of muscle utilization patterns using various hand positions during the lat pull-down. J Strength Cond Res 16(4):539–546.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/12423182/',
+      what: '10 hombres, 10RM, cuatro variantes: cerrado, supino, abierto por delante y abierto tras nuca.'
+    },
+    paton1995: {
+      cite: 'Paton M.E. et al. (1995). Functional differentiation within latissimus dorsi. Electromyogr Clin Neurophysiol, ago–sep 1995.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/7498076/',
+      what: 'Seis pares de electrodos a lo largo del origen del dorsal, contracciones isométricas.'
+    },
+    schoenfeld2017: {
+      cite: 'Schoenfeld B.J., Ogborn D., Krieger J.W. (2017). Dose-response relationship between weekly resistance training volume and increases in muscle mass. J Sports Sci, jun 2017.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/27433992/',
+      what: 'Meta-regresión de 15 estudios y 34 grupos de tratamiento.'
+    },
+    padovan2026: {
+      short: 'Padovan et al. 2026',
+      cite: 'Padovan R., Cè E., Longo S., Tornatore G., Trentin C., Esposito F., Coratella G. (2026). High-density surface electromyography excitation of prime movers in the narrow vs. wide grip seated row exercise. J Hum Kinet 104.',
+      url: 'https://jhk.termedia.pl/High-Density-Surface-Electromyography-Excitation-of-Prime-Movers-in-the-Narrow-vs,209550,0,2.html',
+      what: '14 hombres entrenados, cargas de 8RM, remo sentado con agarre estrecho y ancho, EMG de alta densidad.'
+    },
+    lehman2004: {
+      short: 'Lehman et al. 2004',
+      cite: 'Lehman G.J., Buchan D.D., Lundy A., Myers N., Nalborczyk A. (2004). Variations in muscle activation levels during traditional latissimus dorsi weight training exercises. Dyn Med 3(1):4.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/15228624/',
+      what: 'Jalón ancho, jalón supino y remo sentado con y sin retracción escapular, en tramos isométricos de 10 s.'
+    },
+    bazvalle2022: {
+      cite: 'Baz-Valle E. et al. (2022). A systematic review of the effects of different resistance training volumes on muscle hypertrophy. J Hum Kinet.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/35291645/',
+      what: 'Siete ensayos en hombres entrenados de 18 a 35 años.'
+    }
+  };
+
+  const exercises = {
+    'jalon-abierto': {
+      name: 'Jalón al pecho',
+      variant: 'Agarre abierto',
+      grip: 'Prono, manos a unas 2× el ancho de hombros',
+      actions: [
+        ['Hombro', 'Aducción en el plano frontal'],
+        ['Escápula', 'Depresión, retracción y rotación inferior'],
+        ['Codo', 'Flexión']
+      ],
+      tempo: { con: 1.3, hold: 0.5, ecc: 2.2, stretch: 0.5 },
+      tempoWords: ['bajada', 'pausa', 'subida'],
+      phases: {
+        con: ['Concéntrica', 'la barra baja'], hold: ['Pausa', 'máxima contracción'],
+        ecc: ['Excéntrica', 'la barra sube frenada'], stretch: ['Estiramiento', 'brazos arriba']
+      },
+      segs: ['Baja', 'Pausa', 'Sube', 'Estira'],
+      aria: 'Figura 3D haciendo el jalón al pecho con agarre abierto. Arrastra para girarla.',
+      machine: 'pulldown', defaultMuscle: 'latU',
+      view: { target: [0, 1.10, 0.03], fitH: 0.69, fitW: 0.69, floorZ: 0.35, shadow: 1.5 },
+      kin: {
+        legs: { thigh: [0.05, -0.02, 1], shin: [0, -1, -0.04], foot: null },
+        gripHalf: 0.40, leanTop: 6, leanBot: 18, reachTop: 0.995, pulleyZ: 0.19,
+        barBotY: 0.50, barClear: 0.03,
+        scap: { elevTop: 0.04, deprBot: 0.012, protTop: 0.012, retrBot: 0.022, medialTop: 0.006, upRotTop: 40, upRotBot: -4 },
+        pole: [[0.7, -0.3, 0.35], [0.9, -0.55, 0.15], [0.6, -1, -0.25]]
+      },
+      /* tier: 3 prime mover · 2 synergist · 1 support · 0 barely involved
+         profile: shape of the effort curve within the rep (a model, not EMG) */
+      muscles: {
+        latU: { tier: 3, profile: 'pull', does: 'Aduce el húmero: lleva el codo desde arriba hasta el costado.', note: 'Sus fibras corren casi horizontales desde la columna torácica hasta la axila.' },
+        latM: { tier: 3, profile: 'pull', does: 'Aduce el húmero junto con el resto del dorsal.', note: 'Nace de la fascia toracolumbar, por eso la zona lumbar se ve tendinosa y no carnosa.' },
+        latL: { tier: 3, profile: 'pull', does: 'Aduce el húmero desde la posición más alta.', note: 'En contracciones isométricas, estas fibras bajas se reclutaron de forma preferente al aducir con el brazo abducido (Paton y cols., 1995). En el jalón dinámico eso sigue siendo una hipótesis.', src: ['paton1995'] },
+        teres: { tier: 2, profile: 'pull', does: 'Acompaña al dorsal en la aducción del húmero.', note: 'Se midió en Signorile 2002 junto con el dorsal.', src: ['signorile2002'] },
+        trapL: { tier: 2, profile: 'end', does: 'Deprime la escápula: baja el hombro antes de que el codo se doble.', note: 'El trapecio tuvo una activación similar con los tres anchos de agarre en Andersen 2014.', src: ['andersen2014'] },
+        trapM: { tier: 2, profile: 'end', does: 'Retrae la escápula al final del recorrido.', note: 'En Lusk 2010 su actividad no cambió con el tipo de agarre.', src: ['lusk2010'] },
+        rhomb: { tier: 2, profile: 'end', does: 'Retrae y rota la escápula hacia abajo.', note: 'Queda debajo del trapecio. Actívalo con «Capa profunda».' },
+        deltP: { tier: 2, profile: 'pull', does: 'Ayuda a llevar el húmero hacia abajo y atrás.', note: 'En Signorile 2002 trabajó menos en el jalón tras nuca que por delante.', src: ['signorile2002'] },
+        brach: { tier: 2, profile: 'flex', does: 'Flexiona el codo.', note: 'Se inserta en el cúbito, así que su trabajo no depende de si el agarre es prono o supino.' },
+        brad: { tier: 2, profile: 'flex', does: 'Flexiona el codo.', note: 'Corre por el borde radial del antebrazo.' },
+        biceps: { tier: 2, profile: 'flex', does: 'Flexiona el codo.', note: 'En Lusk 2010 su actividad no cambió entre agarre prono y supino. En Andersen 2014 fue algo mayor con agarre medio que con estrecho en la fase concéntrica.', src: ['lusk2010', 'andersen2014'] },
+        infra: { tier: 1, profile: 'pull', does: 'Mantiene la cabeza del húmero centrada en la articulación.', note: 'En la fase excéntrica se activó más con agarre ancho que con estrecho (Andersen 2014).', src: ['andersen2014'] },
+        triceps: { tier: 1, profile: 'pull', does: 'La cabeza larga cruza el hombro y ayuda a bajar el brazo.', note: 'En Signorile 2002 se activó más con el jalón abierto por delante que con las otras variantes.', src: ['signorile2002'] },
+        pec: { tier: 1, profile: 'start', does: 'Ayuda a iniciar la aducción cuando el brazo está arriba.', note: 'En Signorile 2002 trabajó menos en el jalón tras nuca que por delante.', src: ['signorile2002'] },
+        forearm: { tier: 1, profile: 'const', does: 'Mantienen el agarre en la barra.', note: 'Si el agarre falla antes que la espalda, limita la serie.' },
+        erector: { tier: 1, profile: 'const', does: 'Sostienen la inclinación del torso.', note: 'El torso se inclina poco: de 6° a 18° en esta animación.' },
+        abs: { tier: 1, profile: 'const', does: 'Evita que la espalda se arquee de más al tirar.', note: '' },
+        trapU: { tier: 0, profile: 'none', does: 'Se alarga cuando los hombros bajan.', note: 'Si los hombros suben hacia las orejas al tirar, está trabajando de más.' },
+        deltM: { tier: 0, profile: 'none', does: 'Sin papel relevante en este movimiento.', note: '' },
+        deltA: { tier: 0, profile: 'none', does: 'Sin papel relevante en este movimiento.', note: '' }
+      },
+      cues: [
+        'Empieza bajando los hombros. Los codos se doblan después.',
+        'Lleva los codos hacia abajo y hacia afuera, en dirección a los costados.',
+        'Barra a la parte alta del pecho, con el pecho arriba y el torso apenas inclinado.',
+        'Sube frenando la barra hasta estirar los brazos casi por completo, sin soltar la tensión.'
+      ],
+      findings: [
+        {
+          title: 'El ancho del agarre cambia poco la activación del dorsal',
+          body: 'Con agarre prono a 1×, 1,5× y 2× el ancho biacromial, la activación del dorsal, el trapecio y el infraespinoso fue similar en la repetición completa. Con el agarre ancho se movió menos carga (77 kg frente a 80 kg en 6RM). Un segundo estudio recomienda el agarre prono sea cual sea el ancho.',
+          level: 'moderada', src: ['andersen2014', 'lusk2010']
+        },
+        {
+          title: 'La diferencia del agarre ancho aparece al subir la barra',
+          body: 'En la fase excéntrica, el dorsal y el infraespinoso se activaron más con agarre ancho que con estrecho. Por eso la animación frena la subida.',
+          level: 'limitada', src: ['andersen2014']
+        },
+        {
+          title: 'Prono activa más el dorsal que supino',
+          body: 'El agarre prono dio mayor actividad del dorsal que el supino, con agarre ancho y con estrecho. El trapecio medio y el bíceps no cambiaron.',
+          level: 'limitada', src: ['lusk2010']
+        },
+        {
+          title: 'Por delante mejor que tras nuca',
+          body: 'El jalón abierto por delante dio más actividad del dorsal que el cerrado, el supino y el tras nuca. Ese estudio cambió ancho y orientación a la vez, así que no separa los dos efectos.',
+          level: 'limitada', src: ['signorile2002', 'lusk2010']
+        },
+        {
+          title: 'Fibras bajas del dorsal',
+          body: 'Hay evidencia isométrica de que las fibras más bajas se reclutan más al aducir con el brazo abducido. Nadie lo ha medido por regiones en el jalón.',
+          level: 'hipotesis', src: ['paton1995']
+        },
+        {
+          title: 'Volumen semanal',
+          body: 'Más series semanales por músculo se asocian con más crecimiento. Para hombres jóvenes entrenados, una revisión propone de 12 a 20 series semanales por grupo muscular.',
+          level: 'solida', src: ['schoenfeld2017', 'bazvalle2022']
+        }
+      ],
+      caveat: 'Los estudios de este ejercicio miden activación eléctrica (EMG) en muestras de 10 a 15 hombres. Más activación no garantiza más hipertrofia: ninguno midió crecimiento muscular.'
+    },
+    'remo-abierto': {
+      name: 'Remo sentado en polea',
+      variant: 'Agarre abierto',
+      grip: 'Prono, barra recta, manos a unas 1,8× el ancho de hombros',
+      actions: [
+        ['Hombro', 'Abducción horizontal y extensión, con el codo abierto'],
+        ['Escápula', 'Retracción'],
+        ['Codo', 'Flexión']
+      ],
+      tempo: { con: 1.2, hold: 0.5, ecc: 2.0, stretch: 0.5 },
+      tempoWords: ['tirón', 'pausa', 'vuelta'],
+      phases: {
+        con: ['Concéntrica', 'la barra viene al abdomen'], hold: ['Pausa', 'escápulas juntas'],
+        ecc: ['Excéntrica', 'la barra vuelve frenada'], stretch: ['Estiramiento', 'brazos estirados']
+      },
+      segs: ['Tira', 'Pausa', 'Vuelve', 'Estira'],
+      aria: 'Figura 3D haciendo el remo sentado en polea con agarre abierto. Arrastra para girarla.',
+      machine: 'row', defaultMuscle: 'trapM',
+      view: { target: [0, 0.84, 0.72], fitH: 0.95, fitW: 1.22, floorZ: 0.78, shadow: 2.1, narrow: { target: [0, 0.92, 0.32], fitH: 0.85, fitW: 0.74 } },
+      kin: {
+        type: 'row',
+        legs: { thigh: [0.04, 0.17, 1], shin: [0, -0.55, 1], foot: [0, 0.55, 0.83] },
+        gripHalf: 0.36, leanStart: -8, leanEnd: 5, reachStart: 0.995, barEndY: 0.30, barClear: 0.025, barRise: 0,
+        lowPulley: [0.40, 1.42],
+        scap: { start: [-0.008, 0.004, 0.035], end: [0, -0.004, -0.030], abdStart: 0.030, abdEnd: -0.012, upRotStart: 12, upRotEnd: -2 },
+        pole: [[0.75, -0.6, 0.25], [0.9, -0.35, -0.3], [0.6, -0.2, -1]]
+      },
+      muscles: {
+        trapM: { tier: 3, profile: 'end', does: 'Retrae la escápula: junta los omóplatos al final del tirón.', note: 'Con agarre ancho se activó más que con estrecho, tanto al tirar como al volver (Padovan 2026).', src: ['padovan2026'] },
+        rhomb: { tier: 3, profile: 'end', does: 'Retrae la escápula junto con el trapecio medio.', note: 'En Lehman 2004, el grupo trapecio medio y romboides trabajó más en el remo sentado que en los jalones. Queda debajo del trapecio: actívalo con «Capa profunda».', src: ['lehman2004'] },
+        deltP: { tier: 3, profile: 'pull', does: 'Lleva el codo hacia atrás con el brazo abierto (abducción horizontal).', note: 'Padovan 2026 lo midió, pero solo halló un cambio en la zona del músculo que más se activa, no en cuánto trabaja.', src: ['padovan2026'] },
+        latU: { tier: 2, profile: 'pull', does: 'Extiende el húmero: ayuda a llevar el codo hacia atrás.', note: 'Con agarre ancho el dorsal se activó menos que con estrecho, en las dos fases (Padovan 2026).', src: ['padovan2026'] },
+        latM: { tier: 2, profile: 'pull', does: 'Extiende el húmero junto con el resto del dorsal.', note: 'Con el codo abierto su línea de tracción queda menos alineada con el movimiento.' },
+        latL: { tier: 2, profile: 'pull', does: 'Extiende el húmero junto con el resto del dorsal.', note: 'No hay mediciones por regiones del dorsal en el remo.' },
+        teres: { tier: 2, profile: 'pull', does: 'Acompaña al dorsal en la extensión del húmero.', note: '' },
+        trapL: { tier: 2, profile: 'end', does: 'Retrae y estabiliza la escápula contra el tórax.', note: 'Más activo con agarre ancho que con estrecho (Padovan 2026).', src: ['padovan2026'] },
+        trapU: { tier: 2, profile: 'end', does: 'Sostiene y retrae la escápula con el brazo abierto.', note: 'Fue el músculo con mayor diferencia a favor del agarre ancho en Padovan 2026.', src: ['padovan2026'] },
+        deltM: { tier: 2, profile: 'pull', does: 'Mantiene el brazo abierto mientras el codo va hacia atrás.', note: 'Más activo con agarre ancho que con estrecho (Padovan 2026).', src: ['padovan2026'] },
+        infra: { tier: 2, profile: 'pull', does: 'Ayuda en la abducción horizontal y centra la cabeza del húmero.', note: 'Papel asignado por su acción articular; no se midió en los estudios citados.' },
+        brach: { tier: 2, profile: 'flex', does: 'Flexiona el codo.', note: 'Se inserta en el cúbito, así que su trabajo no depende de si el agarre es prono o supino.' },
+        brad: { tier: 2, profile: 'flex', does: 'Flexiona el codo.', note: 'Corre por el borde radial del antebrazo.' },
+        biceps: { tier: 2, profile: 'flex', does: 'Flexiona el codo.', note: 'En Lehman 2004 su actividad no cambió entre jalones y remos.', src: ['lehman2004'] },
+        erector: { tier: 1, profile: 'const', does: 'Mantienen el torso erguido contra el tirón del cable.', note: 'Al volver, se activaron más con agarre ancho que con estrecho (Padovan 2026).', src: ['padovan2026'] },
+        triceps: { tier: 1, profile: 'pull', does: 'La cabeza larga cruza el hombro y ayuda a extenderlo.', note: '' },
+        forearm: { tier: 1, profile: 'const', does: 'Mantienen el agarre en la barra.', note: 'Si el agarre falla antes que la espalda, limita la serie.' },
+        abs: { tier: 1, profile: 'const', does: 'Evita que el torso se vaya hacia atrás al tirar.', note: '' },
+        pec: { tier: 0, profile: 'none', does: 'Se alarga al final del tirón.', note: '' },
+        deltA: { tier: 0, profile: 'none', does: 'Sin papel relevante en este movimiento.', note: '' }
+      },
+      cues: [
+        'Empieza juntando los omóplatos. Los codos se doblan después.',
+        'Lleva los codos hacia atrás y hacia afuera, algo por debajo de los hombros.',
+        'Barra a la parte baja del pecho, con el torso casi vertical.',
+        'Vuelve frenando hasta estirar los brazos y deja que los omóplatos se separen.'
+      ],
+      findings: [
+        {
+          title: 'Ancho frente a estrecho: más trapecio, menos dorsal',
+          body: 'Con agarre ancho se activaron más el trapecio superior, medio e inferior y el deltoides medio. Con agarre estrecho se activó más el dorsal ancho, en las dos fases. Los dos remos trabajan todos estos músculos: cambia el reparto, no la lista.',
+          level: 'limitada', src: ['padovan2026']
+        },
+        {
+          title: 'El remo sentado carga más la zona media de la espalda que el jalón',
+          body: 'El grupo trapecio medio y romboides tuvo su mayor actividad en el remo sentado, por encima del jalón ancho y del jalón supino. Se midió en tramos isométricos, no en repeticiones completas.',
+          level: 'limitada', src: ['lehman2004']
+        },
+        {
+          title: 'Juntar los omóplatos a propósito no cambió la activación',
+          body: 'Hacer el remo con retracción escapular deliberada o sin ella dio la misma actividad en trapecio medio y romboides. La animación empieza por los omóplatos como indicación de técnica, no porque active más.',
+          level: 'limitada', src: ['lehman2004']
+        },
+        {
+          title: 'Los erectores trabajan más al volver con agarre ancho',
+          body: 'En la fase excéntrica, los erectores espinales se activaron más con agarre ancho que con estrecho.',
+          level: 'limitada', src: ['padovan2026']
+        },
+        {
+          title: 'Volumen semanal',
+          body: 'Más series semanales por músculo se asocian con más crecimiento. Para hombres jóvenes entrenados, una revisión propone de 12 a 20 series semanales por grupo muscular.',
+          level: 'solida', src: ['schoenfeld2017', 'bazvalle2022']
+        }
+      ],
+      caveat: 'La comparación entre agarres viene de un solo estudio con 14 hombres y mide activación eléctrica (EMG). Más activación no garantiza más hipertrofia: ninguno de estos estudios midió crecimiento muscular.'
+    }
+  };
+
+  const levels = {
+    solida: 'Evidencia sólida',
+    moderada: 'Evidencia moderada',
+    limitada: 'Evidencia limitada',
+    hipotesis: 'Hipótesis'
+  };
+
+  root.ATLAS_DATA = { muscles, tiers, sources, exercises, levels, defaultExercise: 'jalon-abierto' };
+})(typeof window !== 'undefined' ? window : globalThis);

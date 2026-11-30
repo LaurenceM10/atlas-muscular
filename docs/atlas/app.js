@@ -22,10 +22,12 @@
   };
 
   /* ---------- effort within the rep (a model, not EMG) ---------- */
+  /* effortFlip: in a squat the first half of the loop (s rising) is the descent, so the hard push comes second. */
   function drive(tl) {
-    if (tl.phase === 'con') return 0.8 + 0.2 * Math.sin(Math.PI * tl.u);
+    const push = EX.effortFlip ? 'ecc' : 'con', lower = EX.effortFlip ? 'con' : 'ecc';
+    if (tl.phase === push) return 0.8 + 0.2 * Math.sin(Math.PI * tl.u);
     if (tl.phase === 'hold') return 0.92;
-    if (tl.phase === 'ecc') return 0.62;
+    if (tl.phase === lower) return 0.62;
     return 0.28;
   }
   function intensity(profile, tl) {
@@ -466,6 +468,15 @@
     });
     for (let i = 0; i < bones.length; i++) bones[i].matrixWorldNeedsUpdate = true;
   }
+  /* Legs that move during the rep (squat): world hip, knee and ankle come from the kinematics. */
+  function poseLegsLive(legs) {
+    [1, -1].forEach((sd) => {
+      const s = sd > 0 ? 'L' : 'R', L = legs[sd], hip = MJ['hip' + s], knee = MJ['knee' + s], ankle = MJ['ankle' + s], toe = MJ['toe' + s];
+      _q.setFromUnitVectors(v3(V.norm(V.sub(knee, hip))), v3(V.norm(V.sub(L.K, L.H)))); setPivot(bones[SI['thigh' + s]].matrix, _q, hip, L.H);
+      _q.setFromUnitVectors(v3(V.norm(V.sub(ankle, knee))), v3(V.norm(V.sub(L.A, L.K)))); setPivot(bones[SI['shin' + s]].matrix, _q, knee, L.K);
+      _q.setFromUnitVectors(v3(V.norm(V.sub(toe, ankle))), v3(L.foot)); setPivot(bones[SI['foot' + s]].matrix, _q, ankle, L.A);
+    });
+  }
   function poseBody(ctx, MF) {
     bones[0].matrix.copy(MF);
     _qf.setFromRotationMatrix(MF);
@@ -606,6 +617,60 @@
       };
     }
   };
+  /* Hack squat: inclined rails, a carriage (back pad, shoulder pads, handles) that rides with the torso,
+     and a fixed, tilted foot platform. */
+  BUILD.hack = function (ex) {
+    const kin = ex.kin, g = new THREE.Group(); scene.add(g); PARENT = g;
+    const prep = K.prepare(kin), d = prep.down, F = K.frame(prep.lean).F, hip0 = prep.hip0;
+    const railAt = (tau, x, back) => V.add(V.add(hip0, V.mul(d, tau)), V.add([x, 0, 0], V.mul(F, back)));
+    const t0 = -0.85, t1 = prep.travel + 0.32, BACK = -0.27;
+    [-1, 1].forEach((sd) => {
+      const a = railAt(t0, sd * 0.16, BACK), b = railAt(t1, sd * 0.16, BACK);
+      place(limb(0.022, 0.022, rodMat), a, b);
+      place(limb(0.03, 0.03, frameMat), railAt(t0 - 0.04, sd * 0.16, BACK - 0.06), railAt(t1 + 0.04, sd * 0.16, BACK - 0.06));
+      const top = railAt(t0, sd * 0.16, BACK - 0.06), low = railAt(t1, sd * 0.16, BACK - 0.06);
+      box(0.05, top[1], 0.05, top[0], top[1] / 2, top[2], frameMat);
+      box(0.05, low[1], 0.05, low[0], low[1] / 2, low[2], frameMat);
+    });
+    const topC = railAt(t0, 0, BACK - 0.06), lowC = railAt(t1, 0, BACK - 0.06);
+    box(0.40, 0.05, 0.05, 0, topC[1], topC[2], frameMat);
+    box(0.07, 0.05, Math.abs(prep.ankles[1][2] - topC[2]) + 0.5, 0, 0.025, (prep.ankles[1][2] + topC[2]) / 2 - 0.05, frameMat);
+    box(0.62, 0.05, 0.07, 0, 0.025, topC[2], frameMat); box(0.62, 0.05, 0.07, 0, 0.025, lowC[2], frameMat);
+    /* foot platform: one wide plate under both soles, tilted like the feet */
+    const qF = new THREE.Quaternion().setFromUnitVectors(v3(V.norm(V.sub(MJ.toeL, MJ.ankleL))), v3(V.norm([0, kin.footDir[1], kin.footDir[2]])));
+    const drop = MJ.ankleL[1] - AB.meta.floor, A = prep.ankles[1];
+    const c = new THREE.Vector3(0, -(drop + 0.016), 0.06).applyQuaternion(qF).add(new THREE.Vector3(0, A[1], A[2]));
+    const plat = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.022, 0.52), plateMat); plat.quaternion.copy(qF); plat.position.copy(c); g.add(plat);
+    [-1, 1].forEach((sd) => { box(0.05, c.y, 0.05, sd * 0.26, c.y / 2, c.z + 0.1, frameMat); box(0.05, c.y - 0.08, 0.05, sd * 0.26, (c.y - 0.08) / 2, c.z - 0.14, frameMat); });
+    /* carriage: built in the torso frame, moved every frame */
+    const car = new THREE.Group(); car.matrixAutoUpdate = false; g.add(car); PARENT = car;
+    const back = roundedPad(0.38, 0.66, 0.06); back.rotation.x = Math.PI / 2; back.position.set(0, 0.34, -0.152);
+    const head = roundedPad(0.24, 0.16, 0.05); head.rotation.x = Math.PI / 2; head.position.set(0, 0.84, -0.16);
+    box(0.30, 0.86, 0.05, 0, 0.33, -0.21, frameMat);
+    [-1, 1].forEach((sd) => {
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.24, 20), padMat);
+      pad.rotation.x = Math.PI / 2; pad.position.set(sd * 0.11, 0.615, 0.03); car.add(pad);
+      box(0.03, 0.03, 0.26, sd * 0.11, 0.565, -0.07, frameMat);
+      const hz = kin.handles[2], hy = kin.handles[1];
+      const handle = limb(0.016, 0.016, padMat); place(handle, [sd * (kin.gripHalf - 0.07), hy, hz], [sd * (kin.gripHalf + 0.07), hy, hz]);
+      place(limb(0.011, 0.011, rodMat), [sd * 0.11, 0.565, 0.03], [sd * (kin.gripHalf - 0.06), hy, hz]);
+      /* plate horn with two plates */
+      place(limb(0.022, 0.022, rodMat), [sd * 0.19, 0.12, -0.24], [sd * 0.40, 0.12, -0.24]);
+      [0.27, 0.315].forEach((x) => {
+        const pl = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.035, 36), plateMat);
+        pl.rotation.z = Math.PI / 2; pl.position.set(sd * x, 0.12, -0.24); car.add(pl);
+      });
+    });
+    PARENT = scene;
+    return {
+      group: g,
+      update: function (p) {
+        const fr = p.fr;
+        car.matrix.makeBasis(v3(fr.R), v3(fr.U), v3(fr.F)); car.matrix.setPosition(fr.o[0], fr.o[1], fr.o[2]);
+        car.matrixWorldNeedsUpdate = true;
+      }
+    };
+  };
   const machines = {};
   Object.keys(D.exercises).forEach((k) => { machines[k] = BUILD[D.exercises[k].machine](D.exercises[k]); machines[k].group.visible = k === exKey; });
 
@@ -689,6 +754,10 @@
     infra: { F: 14, tend: [0.02, 0.08, 0.72, 0.92] }, trapL: { F: 20, tend: [0.03, 0.10, 0.80, 0.95] },
     trapM: { F: 16, tend: [0.06, 0.22, 0.88, 0.97] }, trapU: { F: 14, tend: [0.02, 0.10, 0.88, 0.97] },
     pec: { F: 24, tend: [0.02, 0.08, 0.80, 0.94] }, abs: { F: 6, tend: [0.0, 0.05, 0.95, 1.0], inscr: 3 },
+    rectFem: { F: 12, tend: [0.03, 0.12, 0.84, 0.97], shape: 1 }, vastLat: { F: 16, tend: [0.02, 0.08, 0.86, 0.98], shape: 1 },
+    vastMed: { F: 10, tend: [0.0, 0.05, 0.88, 0.99], shape: 1 }, adductor: { F: 12, tend: [0.02, 0.1, 0.9, 0.99], shape: 1 },
+    hamstr: { F: 12, tend: [0.03, 0.1, 0.8, 0.95], shape: 1 }, gluteMax: { F: 22, tend: [0.02, 0.08, 0.86, 0.98], shape: 1 },
+    gastroc: { F: 12, tend: [0.04, 0.12, 0.72, 0.9], shape: 1 }, soleus: { F: 8, tend: [0.03, 0.1, 0.7, 0.9], shape: 1 },
     teres: { F: 10, tend: [0.03, 0.12, 0.78, 0.93] }, deltP: { F: 30, tend: [0.03, 0.09, 0.84, 0.96] }, deltA: { F: 30, tend: [0.03, 0.09, 0.84, 0.96] }, deltM: { F: 30, tend: [0.03, 0.09, 0.84, 0.96] }, _scm: { F: 8, tend: [0.05, 0.2, 0.85, 0.97] },
     biceps: { F: 14, tend: [0.06, 0.20, 0.80, 0.93] }, triceps: { F: 16, tend: [0.04, 0.14, 0.70, 0.90] },
     brach: { F: 10, tend: [0.02, 0.08, 0.80, 0.94] }, brad: { F: 10, tend: [0.02, 0.08, 0.58, 0.80] }, forearm: { F: 12, tend: [0.02, 0.08, 0.55, 0.80] }
@@ -696,14 +765,17 @@
 
   /* Fibre shading: grooves between fascicles, pearly tendons at the ends and a wet coat on top. */
   const FIB_DECL = [
-    'uniform vec4 uTend; uniform float uBump; uniform float uInscr; uniform vec3 uTendCol;',
+    'uniform vec4 uTend; uniform float uBump; uniform float uInscr; uniform vec3 uTendCol; uniform float uShape;',
     'varying vec3 vFib;',
     'float fHash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }',
     'float fNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);',
     '  return mix(mix(fHash(i), fHash(i + vec2(1.0, 0.0)), f.x), mix(fHash(i + vec2(0.0, 1.0)), fHash(i + vec2(1.0, 1.0)), f.x), f.y); }'
   ].join('\n');
   const FIB_COLOR = [
-    'float fa = vFib.x, fv = vFib.y;',
+    'float fa = vFib.x, fv = vFib.y, fz = vFib.z;',
+    /* overlay muscles: discard outside a lens-shaped outline, so the edge is smooth whatever the triangles */
+    'if (uShape > 0.5) { float hw = 0.5 * pow(max(sin(3.14159265 * clamp(fv, 0.0, 1.0)), 0.0), 0.45);',
+    '  if (fv < 0.0 || fv > 1.0 || abs(fz - 0.5) > hw) discard; fz = 0.5 + (fz - 0.5) * 0.5 / max(hw, 0.001); }',
     'float fWarp = fa + 0.55 * fNoise(vec2(fa * 0.5, fv * 1.6)) + 0.10 * fNoise(vec2(fa * 1.9, fv * 4.5));',
     'float fAA = 1.0 - smoothstep(0.16, 0.85, fwidth(fWarp));',
     'float fRidge = smoothstep(0.0, 0.42, abs(sin(3.14159265 * fWarp)));',
@@ -713,7 +785,7 @@
     'float fJ = (fNoise(vec2(fa * 1.7, 3.1)) - 0.5) * 0.10 + (fNoise(vec2(fa * 6.0, 9.7)) - 0.5) * 0.035;',
     'float fBelly = smoothstep(uTend.x, uTend.y, fv + fJ) * (1.0 - smoothstep(uTend.z, uTend.w, fv + fJ));',
     'if (uInscr > 0.5) { float fb = abs(fract(fv * uInscr + 0.5) - 0.5); fBelly *= smoothstep(0.035, 0.10, fb + fJ * 0.4); }',
-    'float fEdge = smoothstep(0.0, 0.07, min(vFib.z, 1.0 - vFib.z));',
+    'float fEdge = smoothstep(0.0, 0.07, min(fz, 1.0 - fz));',
     'vec3 fTendC = uTendCol * (0.90 + 0.10 * fNoise(vec2(fa * 5.0, fv * 30.0))) * mix(0.86, 1.0, fH);',
     'diffuseColor.rgb *= mix(0.60, 1.05, fH) * mix(0.90, 1.05, fNoise(vec2(fa * 0.35, fv * 2.2))) * mix(1.0, mix(0.90, 1.06, fId), fAA);',
     'diffuseColor.rgb = mix(fTendC, diffuseColor.rgb, fBelly);',
@@ -749,8 +821,9 @@
     m.envMapIntensity = 0.5;
     m.userData.u = {
       uTend: { value: new THREE.Vector4(cfg.tend[0], cfg.tend[1], cfg.tend[2], cfg.tend[3]) },
-      uBump: { value: 0.0011 }, uInscr: { value: cfg.inscr || 0 }, uTendCol: { value: TENDON }
+      uBump: { value: 0.0011 }, uInscr: { value: cfg.inscr || 0 }, uTendCol: { value: TENDON }, uShape: { value: cfg.shape ? 1 : 0 }
     };
+    if (cfg.shape) { m.polygonOffset = true; m.polygonOffsetFactor = -2; m.polygonOffsetUnits = -2; }
     m.extensions = { derivatives: true };
     m.onBeforeCompile = fibreShader;
     return m;
@@ -847,6 +920,99 @@
       for (let k = 0; k < 3; k++) { nr[a + k] /= l; nr[z + k] /= l; }
     }
   };
+
+
+  /* ---------- muscles drawn on the real skin (legs and buttocks) ----------
+     A patch of the body mesh is copied, pushed out a few millimetres and moved with the same bone weights as the skin,
+     so it fits the body in any pose. (across, along) place each vertex inside the muscle's outline. */
+  const RG = bodyMesh.geometry, RP = RG.attributes.position.array, RN = RG.attributes.normal.array;
+  const RSI = RG.attributes.skinIndex.array, RSW = RG.attributes.skinWeight.array, RIDX = unb64(AB.idxBody, Uint16Array), NBODY = AB.meta.counts.body;
+  const ARMSEG = SEGS.map((n) => /^(arm|fore|hand|clav)/.test(n));
+  function limbParam(a, b, th, tr) {
+    return function (p, sd) {
+      const s = sd > 0 ? 'L' : 'R', A = MJ[a + s], B = MJ[b + s], L = V.len(V.sub(B, A)), ax = V.norm(V.sub(B, A));
+      /* angle around the bone: 0 = front, +90 = outer side, ±180 = back, −90 = inner side */
+      const fwd = V.norm(V.sub([0, 0, 1], V.mul(ax, ax[2])));
+      const lat0 = V.sub([sd, 0, 0], V.mul(ax, ax[0] * sd)), lat = V.norm(V.sub(lat0, V.mul(fwd, V.dot(lat0, fwd))));
+      const dp = V.sub(p, A), t = V.dot(dp, ax) / L, dd = V.sub(dp, V.mul(ax, t * L));
+      const th0 = Math.atan2(V.dot(dd, lat), V.dot(dd, fwd)) * 180 / Math.PI;
+      const mid = (th[0] + th[1]) / 2; let dth = th0 - mid; dth -= 360 * Math.round(dth / 360);
+      return [0.5 + dth / (th[1] - th[0]), (t - tr[0]) / (tr[1] - tr[0])];
+    };
+  }
+  function gluteParam(p, sd) {
+    if (p[2] > 0.0) return null;
+    const O = [0.015, 0.075], I = [0.19, -0.125], d = V.norm([I[0] - O[0], I[1] - O[1], 0]), Lg = Math.hypot(I[0] - O[0], I[1] - O[1]);
+    const q = [p[0] * sd - O[0], p[1] - O[1]], perp = [-d[1], d[0]];
+    return [0.5 + (q[0] * perp[0] + q[1] * perp[1]) / 0.215, (q[0] * d[0] + q[1] * d[1]) / Lg];
+  }
+  function Overlay(def, sd) {
+    const prm = new Float32Array(NBODY * 2).fill(NaN);
+    for (let i = 0; i < NBODY; i++) {
+      if (RP[i * 3] * sd < 0.004) continue;
+      let arm = 0; for (let k = 0; k < 4; k++) if (ARMSEG[RSI[i * 4 + k]]) arm += RSW[i * 4 + k];
+      if (arm > 0.2) continue;
+      if (def.back && RN[i * 3 + 2] > 0.35) continue;
+      const r = def.param([RP[i * 3], RP[i * 3 + 1], RP[i * 3 + 2]], sd);
+      if (r) { prm[i * 2] = r[0]; prm[i * 2 + 1] = r[1]; }
+    }
+    const inside = (i) => prm[i * 2] > -0.12 && prm[i * 2] < 1.12 && prm[i * 2 + 1] > -0.06 && prm[i * 2 + 1] < 1.06;
+    const map = new Map(), verts = [], idx = [];
+    for (let f = 0; f < RIDX.length; f += 3) {
+      const a = RIDX[f], b = RIDX[f + 1], c = RIDX[f + 2];
+      if (!(inside(a) && inside(b) && inside(c))) continue;
+      [a, b, c].forEach((v) => { if (!map.has(v)) { map.set(v, verts.length); verts.push(v); } idx.push(map.get(v)); });
+    }
+    const n = verts.length;
+    this.rest = new Float32Array(n * 3); this.si = new Uint16Array(n * 4); this.sw = new Float32Array(n * 4); this.ac = new Float32Array(n * 2);
+    let best = 9; this.anchorI = 0;
+    for (let j = 0; j < n; j++) {
+      const v = verts[j], ac = prm[v * 2], al = prm[v * 2 + 1];
+      const lens = Math.max(0, 1 - Math.pow(2 * ac - 1, 2)), bel = Math.pow(Math.max(0, Math.sin(Math.PI * Math.min(1, Math.max(0, al)))), 0.6);
+      const off = 0.0016 + def.thick * lens * bel;
+      for (let k = 0; k < 3; k++) this.rest[j * 3 + k] = RP[v * 3 + k] + RN[v * 3 + k] * off;
+      for (let k = 0; k < 4; k++) { this.si[j * 4 + k] = RSI[v * 4 + k]; this.sw[j * 4 + k] = RSW[v * 4 + k]; }
+      this.ac[j * 2] = ac; this.ac[j * 2 + 1] = al;
+      const dist = Math.abs(ac - 0.5) + Math.abs(al - (def.anchorV || 0.5)); if (dist < best) { best = dist; this.anchorI = j; }
+    }
+    const g = new THREE.BufferGeometry();
+    this.pos = new Float32Array(n * 3);
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3)); g.setIndex(idx);
+    this.mesh = new THREE.Mesh(g); this.mesh.castShadow = false; this.mesh.userData.noCast = true;
+    this.anchor = [0, 0, 0]; this.normal = [0, 0, 1]; this.n = n;
+  }
+  Overlay.prototype.initFib = function (F) {
+    const fb = new Float32Array(this.n * 3);
+    for (let j = 0; j < this.n; j++) { fb[j * 3] = this.ac[j * 2] * F; fb[j * 3 + 1] = this.ac[j * 2 + 1]; fb[j * 3 + 2] = this.ac[j * 2]; }
+    this.mesh.geometry.setAttribute('fib', new THREE.BufferAttribute(fb, 3));
+  };
+  Overlay.prototype.update = function () {
+    if (!this.mesh.visible && this.done) return;
+    const R = this.rest, P = this.pos, SI2 = this.si, SW2 = this.sw;
+    for (let j = 0; j < this.n; j++) {
+      const x = R[j * 3], y = R[j * 3 + 1], z = R[j * 3 + 2]; let px = 0, py = 0, pz = 0;
+      for (let k = 0; k < 4; k++) {
+        const w = SW2[j * 4 + k]; if (!w) continue;
+        const e = bones[SI2[j * 4 + k]].matrix.elements;
+        px += w * (e[0] * x + e[4] * y + e[8] * z + e[12]); py += w * (e[1] * x + e[5] * y + e[9] * z + e[13]); pz += w * (e[2] * x + e[6] * y + e[10] * z + e[14]);
+      }
+      P[j * 3] = px; P[j * 3 + 1] = py; P[j * 3 + 2] = pz;
+    }
+    const g = this.mesh.geometry; g.attributes.position.needsUpdate = true; g.computeVertexNormals(); g.boundingSphere = null;
+    const a = this.anchorI, nr = g.attributes.normal.array;
+    this.anchor = [P[a * 3], P[a * 3 + 1], P[a * 3 + 2]]; this.normal = [nr[a * 3], nr[a * 3 + 1], nr[a * 3 + 2]];
+    this.done = true;
+  };
+  const LEG_MUSCLES = [
+    { key: 'rectFem', param: limbParam('hip', 'knee', [-24, 24], [0.05, 0.88]), thick: 0.007 },
+    { key: 'vastLat', param: limbParam('hip', 'knee', [26, 112], [0.16, 0.95]), thick: 0.008 },
+    { key: 'vastMed', param: limbParam('hip', 'knee', [-84, -24], [0.48, 0.98]), thick: 0.008, anchorV: 0.6 },
+    { key: 'adductor', param: limbParam('hip', 'knee', [-152, -88], [0.02, 0.64]), thick: 0.006 },
+    { key: 'hamstr', param: limbParam('hip', 'knee', [122, 238], [0.3, 0.93]), thick: 0.007 },
+    { key: 'gluteMax', param: gluteParam, thick: 0.01, back: true },
+    { key: 'gastroc', param: limbParam('knee', 'ankle', [112, 248], [0.0, 0.56]), thick: 0.008 },
+    { key: 'soleus', param: limbParam('knee', 'ankle', [62, 116], [0.36, 0.84]), thick: 0.004 }
+  ];
 
   const belly = (v, p) => 0.16 + 0.84 * Math.pow(Math.sin(Math.PI * v), p || 0.75);
   const edge = (kq) => Math.pow(Math.sin(Math.PI * Math.min(1, Math.max(0, kq))), 0.5);
@@ -985,6 +1151,7 @@
     })));
   }
   buildMuscles(-1); buildMuscles(1);
+  [-1, 1].forEach((sd) => LEG_MUSCLES.forEach((def) => register(def.key, sd, new Overlay(def, sd))));
 
   /* ---------- applying a pose ---------- */
   /* Arm muscle sizes were authored for a 32 cm arm with a 4.3 cm radius: they are scaled to the model. */
@@ -1022,6 +1189,7 @@
       a.hand.matrixWorldNeedsUpdate = true;
     });
     poseBody(ctx, m4);
+    if (p.legs) poseLegsLive(p.legs);
     for (let i = 0; i < allObjs.length; i++) allObjs[i].update(ctx[allObjs[i].side]);
   }
 
@@ -1030,7 +1198,7 @@
   function paint() {
     for (let i = 0; i < allObjs.length; i++) {
       const o = allObjs[i], x = EX.muscles[o.key], mat = o.mesh.material;
-      if (!x) { mat.color.copy(NEUTRAL); continue; }
+      if (!x) { o.mesh.visible = false; continue; }
       const tc = TIER[x.tier];
       if (tc) mat.color.copy(NEUTRAL).lerp(tc, 0.3 + 0.7 * live[o.key]); else mat.color.copy(NEUTRAL);
       const sel = o.key === state.selected, hov = o.key === state.hover;
@@ -1054,7 +1222,7 @@
     camera.position.set(TARGET.x + dist * Math.sin(yaw) * Math.cos(pitch), TARGET.y + dist * Math.sin(pitch), TARGET.z + dist * Math.cos(yaw) * Math.cos(pitch));
     camera.lookAt(TARGET); camera.updateMatrixWorld(true);
     /* The machine column sits in front of the figure: it fades when viewed from the front. */
-    const op = 1 - 0.9 * V.smooth((Math.cos(yaw) - 0.1) / 0.5);
+    const op = VIEW.noFade ? 1 : 1 - 0.9 * V.smooth((Math.cos(yaw) - 0.1) / 0.5);
     for (let i = 0; i < fadeMats.length; i++) { fadeMats[i].opacity = op; fadeMats[i].depthWrite = op > 0.6; }
   }
   function resize() {
@@ -1177,6 +1345,7 @@
   }, { passive: false });
 
   /* ---------- loop ---------- */
+  const HUD_DEFAULT = [['Hombro', 'shoulder'], ['Codo', 'elbow'], ['Torso', 'lean']];
   const hudPhase = $('#hud-phase'), hudSub = $('#hud-sub'), hudSh = $('#hud-sh'), hudEl = $('#hud-el'), hudLean = $('#hud-lean');
   let lastPhase = '', lastT = performance.now();
   function frameTick(now) {
@@ -1194,7 +1363,8 @@
       if (rows[key]) rows[key].fill.style.transform = 'scaleX(' + live[key].toFixed(3) + ')';
     });
     if (tl.phase !== lastPhase) { lastPhase = tl.phase; hudPhase.textContent = EX.phases[tl.phase][0]; hudSub.textContent = EX.phases[tl.phase][1]; stage.dataset.phase = tl.phase; }
-    hudSh.textContent = Math.round(p.angles.shoulder) + '°'; hudEl.textContent = Math.round(p.angles.elbow) + '°'; hudLean.textContent = Math.round(p.angles.lean) + '°';
+    const hud = EX.hud || HUD_DEFAULT;
+    hudSh.textContent = Math.round(p.angles[hud[0][1]]) + '°'; hudEl.textContent = Math.round(p.angles[hud[1][1]]) + '°'; hudLean.textContent = Math.round(p.angles[hud[2][1]]) + '°';
 
     state.yaw += (state.yawTo - state.yaw) * Math.min(1, dt * 7);
     state.pitch += (state.pitchTo - state.pitch) * Math.min(1, dt * 7);
@@ -1208,7 +1378,7 @@
 
   /* Contact sheet (#contact): 4 moments × 2 views, to review the movement at a glance. */
   function renderContact() {
-    const S = [0, 0.33, 0.66, 1], Y = [Math.PI, Math.PI / 2];
+    const S = [0, 0.33, 0.66, 1], Y = EX.view.contact || [Math.PI, Math.PI / 2];
     renderer.setScissorTest(true); layoutLabels();
     const cw = W / 4, ch = H / 2;
     for (let r = 0; r < 2; r++) for (let c = 0; c < 4; c++) {
@@ -1222,12 +1392,16 @@
   }
 
   /* The face receives no shadows: with overhead light the nose and brows smudge it. */
-  scene.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = !o.userData.noSelfShadow; } });
+  scene.traverse((o) => { if (o.isMesh) { o.castShadow = !o.userData.noCast; o.receiveShadow = !o.userData.noSelfShadow; } });
   floor.castShadow = false;
 
   stageExercise = function () {
     Object.keys(machines).forEach((k) => { machines[k].group.visible = k === exKey; });
-    poseLegs(EX.kin.legs); applyView(EX.view); buildLabels(); lastPhase = '';
+    if (EX.kin.legs) poseLegs(EX.kin.legs);
+    applyView(EX.view); buildLabels(); lastPhase = '';
+    const hud = EX.hud || HUD_DEFAULT; ['#hud-l1', '#hud-l2', '#hud-l3'].forEach((q, i) => { $(q).textContent = hud[i][0]; });
+    if (EX.view.yaw != null) { state.yaw = state.yawTo = EX.view.yaw; state.pitch = state.pitchTo = EX.view.pitch || 0.12; }
+    allObjs.forEach((o) => { o.done = false; });
     canvas.setAttribute('aria-label', EX.aria);
   };
   stageExercise();

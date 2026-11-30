@@ -48,7 +48,10 @@
   if (root.ATLAS_BODY && root.ATLAS_BODY.meta && root.ATLAS_BODY.meta.kin) {
     const k = root.ATLAS_BODY.meta.kin;
     for (const key in k) BODY[key] = k[key];
+    const J = root.ATLAS_BODY.meta.joints, d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    BODY.thigh = d(J.hipL, J.kneeL); BODY.shin = d(J.kneeL, J.ankleL);
   }
+  if (!BODY.thigh) { BODY.thigh = 0.43; BODY.shin = 0.44; BODY.hipHalf = BODY.hipHalf || 0.1; }
 
   function section(y) {
     const P = BODY.profile, n = P.length;
@@ -95,9 +98,10 @@
   const backSurf = (x, y, off) => surf(x, y, off, -1);
   const frontSurf = (x, y, off) => surf(x, y, off, 1);
 
-  function frame(lean) {
+  /* o: where the hip midpoint is in the world. Seated exercises keep the default. */
+  function frame(lean, o) {
     const c = Math.cos(lean), s = Math.sin(lean);
-    return { o: [0, BODY.hipY, 0], R: [1, 0, 0], U: [0, c, -s], F: [0, s, c] };
+    return { o: o || [0, BODY.hipY, 0], R: [1, 0, 0], U: [0, c, -s], F: [0, s, c] };
   }
   const toWorld = (fr, p) => add(fr.o, add(mul(fr.R, p[0]), add(mul(fr.U, p[1]), mul(fr.F, p[2]))));
   const dirWorld = (fr, p) => add(mul(fr.R, p[0]), add(mul(fr.U, p[1]), mul(fr.F, p[2])));
@@ -243,8 +247,58 @@
     return out;
   }
 
-  const prepare = (k) => (k.type === 'row' ? prepareRow(k) : preparePull(k));
-  const pose = (s, prep) => (prep.k.type === 'row' ? poseRow(s, prep) : posePull(s, prep));
+  /* ---------- hack squat: the back rests on a pad that slides along an inclined rail; the feet stay on the platform ---------- */
+  const legAngles = (H, K, A) => 180 - deg(Math.acos(Math.max(-1, Math.min(1, dot(norm(sub(H, K)), norm(sub(A, K)))))));
+  function prepareSquat(k) {
+    const lean = rad(k.lean), U = frame(lean).U, down = mul(U, -1);
+    const hip0 = [0, k.hipY0, 0], Lt = BODY.thigh, Ls = BODY.shin, ankles = {};
+    for (const side of [-1, 1]) {
+      const H = [side * BODY.hipHalf, hip0[1], 0], dx = side * k.ankleHalf - H[0];
+      const reach = k.reachTop * (Lt + Ls), b = Math.sin(rad(k.footFwd)), c = Math.cos(rad(k.footFwd));
+      const t = Math.sqrt(Math.max(0, reach * reach - dx * dx));
+      ankles[side] = [side * k.ankleHalf, H[1] - t * c, H[2] + t * b];
+    }
+    /* rail travel so the knee closes to the requested interior angle at the bottom */
+    const a1 = ankles[1], want = Math.sqrt(Lt * Lt + Ls * Ls - 2 * Lt * Ls * Math.cos(rad(k.kneeBottom)));
+    let lo = 0, hi = 0.8;
+    for (let i = 0; i < 60; i++) {
+      const D = (lo + hi) / 2, H = add([BODY.hipHalf, hip0[1], 0], mul(down, D));
+      if (len(sub(H, a1)) > want) lo = D; else hi = D;
+    }
+    const travel = (lo + hi) / 2;
+    return { k, lean, U, down, hip0, ankles, travel, barTop: hip0, barBot: add(hip0, mul(down, travel)), s0: 0.002 };
+  }
+  /* Squat: s = 0 standing at the top … 1 at the bottom of the descent. */
+  function poseSquat(s, prep) {
+    const k = prep.k;
+    const o = add(prep.hip0, mul(prep.down, prep.travel * s));
+    const fr = frame(prep.lean, o);
+    const out = { s, lean: prep.lean, fr, sides: {}, legs: {}, head: toWorld(fr, BODY.headC), upRot: 0 };
+    const hl = k.handles;
+    out.bar = toWorld(fr, [0, hl[1], hl[2]]);
+    for (const side of [-1, 1]) {
+      const G = [side * BODY.shoulderHalf, BODY.shoulderY, BODY.shoulderZ || 0];
+      const S = toWorld(fr, G), W = toWorld(fr, [side * k.gripHalf, hl[1], hl[2]]);
+      const P = k.armPole, E = solveElbow(S, W, BODY.upperArm, BODY.forearm, dirWorld(fr, [side * P[0], P[1], P[2]]));
+      out.sides[side] = { side, G, S, E, W, sc: scapula(G, side, 0, 0) };
+      const H = toWorld(fr, [side * BODY.hipHalf, 0, 0]), A = prep.ankles[side];
+      const KP = k.kneePole, K = solveElbow(H, A, BODY.thigh, BODY.shin, norm([side * KP[0], KP[1], KP[2]]));
+      const ff = k.footDir;
+      out.legs[side] = { H, K, A, foot: norm([side * ff[0], ff[1], ff[2]]) };
+    }
+    const r = out.sides[1], L = out.legs[1], down = mul(fr.U, -1), hum = norm(sub(r.E, r.S));
+    out.angles = {
+      shoulder: deg(Math.acos(Math.max(-1, Math.min(1, dot(hum, down))))),
+      elbow: 180 - deg(Math.acos(Math.max(-1, Math.min(1, dot(norm(sub(r.S, r.E)), norm(sub(r.W, r.E))))))),
+      knee: legAngles(L.H, L.K, L.A),
+      hip: 180 - deg(Math.acos(Math.max(-1, Math.min(1, dot(fr.U, norm(sub(L.K, L.H))))))),   // hip flexion
+      lean: deg(prep.lean)
+    };
+    return out;
+  }
+
+  const prepare = (k) => (k.type === 'row' ? prepareRow(k) : k.type === 'squat' ? prepareSquat(k) : preparePull(k));
+  const pose = (s, prep) => (prep.k.type === 'row' ? poseRow(s, prep) : prep.k.type === 'squat' ? poseSquat(s, prep) : posePull(s, prep));
 
   /* Time (0..1 of the cycle) → phase and s. */
   function timeline(t, tempo) {

@@ -8,11 +8,13 @@ Exercises so far:
 
 - Lat pulldown, wide grip (`#jalon-abierto`)
 - Seated cable row, wide grip (`#remo-abierto`)
+- Hack squat, machine (`#sentadilla-hack`)
 
 ## How it works
 
 - The movement is driven by the bar: the hands stay on it, and the elbows and shoulders are solved with two-bone inverse kinematics plus a simple scapula model. There are no recorded animations.
 - Muscles are meshes rebuilt every frame from origin to insertion, so they visibly lengthen and shorten. A custom shader draws fascicles, tendons and a wet sheen.
+- Leg and glute muscles are patches of the body's own skin, pushed out a few millimetres and moved with the same bone weights, so they fit the body in any pose.
 - The body is a skinned human mesh derived from MakeHuman.
 - The effort bars inside each rep are a model based on joint actions, not measured EMG. Evidence is labelled: *sólida* (reviews or meta-analyses), *moderada* (two or more agreeing studies), *limitada* (a single study), *hipótesis* (not measured in that exercise).
 

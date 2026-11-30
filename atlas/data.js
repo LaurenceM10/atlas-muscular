@@ -23,6 +23,14 @@
     forearm: { name: 'Flexores del antebrazo', short: 'Flexores antebrazo', latin: 'Mm. flexores antebrachii', origin: 'Epicóndilo medial del húmero', insertion: 'Carpo y falanges', labelSide: -1 },
     pec: { name: 'Pectoral mayor · porción esternocostal', short: 'Pectoral mayor', latin: 'Pectoralis major, pars sternocostalis', origin: 'Esternón y cartílagos costales 1–6', insertion: 'Labio lateral del surco intertubercular', labelSide: 1 },
     erector: { name: 'Erectores espinales', short: 'Erectores', latin: 'Erector spinae', origin: 'Sacro, cresta ilíaca y apófisis espinosas lumbares', insertion: 'Costillas y vértebras torácicas', labelSide: 1 },
+    rectFem: { name: 'Recto femoral', short: 'Recto femoral', latin: 'Rectus femoris', origin: 'Espina ilíaca anteroinferior', insertion: 'Tuberosidad de la tibia (por el tendón rotuliano)', labelSide: 1 },
+    vastLat: { name: 'Vasto lateral', short: 'Vasto lateral', latin: 'Vastus lateralis', origin: 'Trocánter mayor y línea áspera del fémur', insertion: 'Tuberosidad de la tibia (por el tendón rotuliano)', labelSide: 1 },
+    vastMed: { name: 'Vasto medial', short: 'Vasto medial', latin: 'Vastus medialis', origin: 'Línea intertrocantérea y línea áspera del fémur', insertion: 'Tuberosidad de la tibia (por el tendón rotuliano)', labelSide: -1 },
+    gluteMax: { name: 'Glúteo mayor', short: 'Glúteo mayor', latin: 'Gluteus maximus', origin: 'Cresta ilíaca posterior, sacro y cóccix', insertion: 'Tuberosidad glútea del fémur y cintilla iliotibial', labelSide: 1 },
+    adductor: { name: 'Aductores (aductor mayor)', short: 'Aductores', latin: 'Adductor magnus et longus', origin: 'Rama del pubis e isquion', insertion: 'Línea áspera y tubérculo aductor del fémur', labelSide: -1 },
+    hamstr: { name: 'Isquiotibiales', short: 'Isquiotibiales', latin: 'Biceps femoris, semitendinosus, semimembranosus', origin: 'Tuberosidad isquiática', insertion: 'Cabeza del peroné y cara medial de la tibia', labelSide: 1 },
+    gastroc: { name: 'Gemelos', short: 'Gemelos', latin: 'Gastrocnemius', origin: 'Cóndilos del fémur', insertion: 'Calcáneo (tendón de Aquiles)', labelSide: 1 },
+    soleus: { name: 'Sóleo', short: 'Sóleo', latin: 'Soleus', origin: 'Cara posterior de la tibia y el peroné', insertion: 'Calcáneo (tendón de Aquiles)', labelSide: -1 },
     abs: { name: 'Recto abdominal', short: 'Recto abdominal', latin: 'Rectus abdominis', origin: 'Pubis', insertion: 'Cartílagos costales 5–7 y apófisis xifoides', labelSide: -1 }
   };
 
@@ -70,6 +78,18 @@
       cite: 'Lehman G.J., Buchan D.D., Lundy A., Myers N., Nalborczyk A. (2004). Variations in muscle activation levels during traditional latissimus dorsi weight training exercises. Dyn Med 3(1):4.',
       url: 'https://pubmed.ncbi.nlm.nih.gov/15228624/',
       what: 'Jalón ancho, jalón supino y remo sentado con y sin retracción escapular, en tramos isométricos de 10 s.'
+    },
+    kubo2019: {
+      short: 'Kubo et al. 2019',
+      cite: 'Kubo K., Ikebukuro T., Yata H. (2019). Effects of squat training with different depths on lower limb muscle volumes. Eur J Appl Physiol 119(9).',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/31230110/',
+      what: '17 hombres, 10 semanas de sentadilla completa o media, volumen muscular medido por resonancia.'
+    },
+    clark2019: {
+      short: 'Clark et al. 2019',
+      cite: 'Clark D.R., Lambert M.I., Hunter A.M. (2019). Trunk muscle activation in the back and hack squat at the same relative loads. J Strength Cond Res 33(Suppl 1):S60–S69.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/28704312/',
+      what: '10 hombres, sentadilla libre y hack a 65–95% de la carga máxima, EMG del tronco.'
     },
     bazvalle2022: {
       cite: 'Baz-Valle E. et al. (2022). A systematic review of the effects of different resistance training volumes on muscle hypertrophy. J Hum Kinet.',
@@ -252,6 +272,71 @@
         }
       ],
       caveat: 'La comparación entre agarres viene de un solo estudio con 14 hombres y mide activación eléctrica (EMG). Más activación no garantiza más hipertrofia: ninguno de estos estudios midió crecimiento muscular.'
+    },
+    'sentadilla-hack': {
+      name: 'Sentadilla hack',
+      variant: 'Máquina',
+      grip: 'Espalda apoyada en el respaldo, pies a la anchura de las caderas en el centro de la plataforma',
+      actions: [
+        ['Rodilla', 'Flexión al bajar, extensión al subir'],
+        ['Cadera', 'Flexión al bajar, extensión al subir'],
+        ['Tobillo', 'Flexión dorsal al bajar']
+      ],
+      tempo: { con: 2.2, hold: 0.4, ecc: 1.3, stretch: 0.6 },
+      tempoWords: ['bajada', 'pausa abajo', 'subida'],
+      effortFlip: true,
+      phases: {
+        con: ['Excéntrica', 'bajas frenando'], hold: ['Pausa', 'abajo, cuádriceps estirado'],
+        ecc: ['Concéntrica', 'empujas la plataforma'], stretch: ['Arriba', 'piernas casi estiradas']
+      },
+      segs: ['Baja', 'Pausa', 'Sube', 'Arriba'],
+      hud: [['Rodilla', 'knee'], ['Cadera', 'hip'], ['Torso', 'lean']],
+      aria: 'Figura 3D haciendo la sentadilla hack en máquina. Arrastra para girarla.',
+      machine: 'hack', defaultMuscle: 'vastLat',
+      view: { target: [0, 0.78, 0.2], fitH: 0.98, fitW: 0.95, floorZ: 0.25, shadow: 1.7, noFade: true, yaw: 1.05, pitch: 0.12, contact: [0.9, Math.PI / 2],
+        narrow: { target: [0, 0.78, 0.2], fitH: 0.95, fitW: 0.72 } },
+      kin: {
+        type: 'squat',
+        lean: 42, hipY0: 0.86, footFwd: 50, reachTop: 0.993, ankleHalf: 0.17, kneeBottom: 58,
+        footDir: [0.18, 0.12, 0.98], kneePole: [0.3, 0.35, 1],
+        gripHalf: 0.25, handles: [0, 0.43, 0.22], armPole: [0.7, -1, 0.35]
+      },
+      muscles: {
+        vastLat: { tier: 3, profile: 'pull', does: 'Extiende la rodilla: es el que más empuja la plataforma.', note: 'En sentadilla, los extensores de la rodilla crecieron igual con recorrido completo que con medio (Kubo 2019).', src: ['kubo2019'] },
+        vastMed: { tier: 3, profile: 'pull', does: 'Extiende la rodilla junto al vasto lateral.', note: 'Su porción baja, sobre la rodilla, se ve más con las piernas estiradas.' },
+        rectFem: { tier: 2, profile: 'pull', does: 'Extiende la rodilla, pero también flexiona la cadera, así que en la sentadilla se acorta por un lado y se alarga por el otro.', note: 'En Kubo 2019 fue el único extensor de la rodilla que no creció con la sentadilla, ni completa ni media.', src: ['kubo2019'] },
+        gluteMax: { tier: 2, profile: 'end', does: 'Extiende la cadera al subir, sobre todo desde la parte más baja.', note: 'Con sentadilla completa creció más que con media (6,7% frente a 2,2%). Ese estudio usó sentadilla libre, no hack.', src: ['kubo2019'] },
+        adductor: { tier: 2, profile: 'end', does: 'El aductor mayor ayuda a extender la cadera cuando está muy flexionada.', note: 'También creció más con sentadilla completa que con media (Kubo 2019, sentadilla libre).', src: ['kubo2019'] },
+        hamstr: { tier: 1, profile: 'const', does: 'Estabilizan la rodilla y la cadera; su largo cambia poco porque cruzan las dos articulaciones.', note: 'No crecieron con la sentadilla en Kubo 2019.', src: ['kubo2019'] },
+        gastroc: { tier: 1, profile: 'const', does: 'Estabilizan el tobillo y la rodilla.', note: '' },
+        soleus: { tier: 1, profile: 'const', does: 'Controla el tobillo mientras la rodilla avanza.', note: '' },
+        erector: { tier: 1, profile: 'const', does: 'Mantienen la espalda contra el respaldo.', note: 'En la hack trabajaron menos que en la sentadilla libre, aun con más carga (Clark 2019).', src: ['clark2019'] },
+        abs: { tier: 1, profile: 'const', does: 'Estabilizan el tronco.', note: 'El recto abdominal fue el único músculo del tronco que trabajó igual que en la sentadilla libre, y solo al subir (Clark 2019).', src: ['clark2019'] }
+      },
+      cues: [
+        'Espalda y cadera pegadas al respaldo durante todo el recorrido.',
+        'Baja frenando hasta que los muslos queden paralelos a la plataforma o un poco más.',
+        'Rodillas en la misma dirección que las puntas de los pies.',
+        'Empuja con todo el pie y para justo antes de bloquear las rodillas.'
+      ],
+      findings: [
+        {
+          title: 'Bajar más hace crecer más glúteo y aductores, no más cuádriceps',
+          body: 'En 10 semanas, la sentadilla completa aumentó el glúteo mayor y los aductores más que la media. Los extensores de la rodilla crecieron igual con las dos, y ni el recto femoral ni los isquiotibiales cambiaron. Se midió con sentadilla libre: en la hack es una extrapolación.',
+          level: 'limitada', src: ['kubo2019']
+        },
+        {
+          title: 'La hack carga menos el tronco que la sentadilla libre',
+          body: 'Con la misma carga relativa, la sentadilla libre activó más los músculos del tronco que la hack, aunque en la hack se movió más peso. Por eso es útil para cargar las piernas sin que el tronco limite.',
+          level: 'limitada', src: ['clark2019']
+        },
+        {
+          title: 'Volumen semanal',
+          body: 'Más series semanales por músculo se asocian con más crecimiento. Para hombres jóvenes entrenados, una revisión propone de 12 a 20 series semanales por grupo muscular.',
+          level: 'solida', src: ['schoenfeld2017', 'bazvalle2022']
+        }
+      ],
+      caveat: 'No encontré estudios de EMG que comparen la hack con otras sentadillas en cuádriceps y glúteo. Los papeles de cada músculo vienen de su acción articular y de estudios con sentadilla libre.'
     }
   };
 

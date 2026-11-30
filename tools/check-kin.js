@@ -72,11 +72,28 @@ function row(ex, prep) {
   if (a.sides[1].sc.spineRoot[0] - rb.sc.spineRoot[0] < 0.03) bad('shoulder blades barely move toward the spine');
 }
 
+function squat(ex, prep) {
+  const top = K.pose(0, prep), bot = K.pose(1, prep);
+  for (let i = 0; i <= 20; i++) {
+    const p = K.pose(i / 20, prep);
+    for (const sd of [-1, 1]) {
+      const L = p.legs[sd];
+      if (Math.abs(v.len(v.sub(L.K, L.H)) - BODY.thigh) > 1e-4) bad('thigh length at ' + i / 20);
+      if (Math.abs(v.len(v.sub(L.A, L.K)) - BODY.shin) > 1e-4) bad('shin length at ' + i / 20 + ' (feet cannot stay on the platform)');
+      if ((L.K[0] - L.A[0]) * sd < -0.02) bad('knee caves inward at ' + i / 20);
+    }
+  }
+  console.log('  top: knee flexion ' + top.angles.knee.toFixed(0) + '°, hip flexion ' + top.angles.hip.toFixed(0) + '°; bottom: knee ' + bot.angles.knee.toFixed(0) + '°, hip ' + bot.angles.hip.toFixed(0) + '°; rail travel ' + prep.travel.toFixed(3) + ' m');
+  if (top.angles.knee > 25) bad('legs not nearly straight at the top');
+  if (bot.angles.knee < 100 || bot.angles.knee > 135) bad('bottom knee flexion out of the 100–135° range');
+  if (bot.angles.hip < 60) bad('hips barely flex at the bottom');
+}
+
 Object.keys(D.exercises).forEach((key) => {
   const ex = D.exercises[key], prep = K.prepare(ex.kin), before = fails;
   console.log(key + ': travel ' + prep.travel.toFixed(3) + ' m');
   common(key, ex, prep);
-  (ex.kin.type === 'row' ? row : pulldown)(ex, prep);
+  (ex.kin.type === 'row' ? row : ex.kin.type === 'squat' ? squat : pulldown)(ex, prep);
   console.log(fails === before ? '  OK' : '  ' + (fails - before) + ' FAILS');
 });
 console.log(fails ? fails + ' FAILS IN TOTAL' : 'ALL OK');

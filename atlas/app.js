@@ -754,10 +754,10 @@
     infra: { F: 14, tend: [0.02, 0.08, 0.72, 0.92] }, trapL: { F: 20, tend: [0.03, 0.10, 0.80, 0.95] },
     trapM: { F: 16, tend: [0.06, 0.22, 0.88, 0.97] }, trapU: { F: 14, tend: [0.02, 0.10, 0.88, 0.97] },
     pec: { F: 24, tend: [0.02, 0.08, 0.80, 0.94] }, abs: { F: 6, tend: [0.0, 0.05, 0.95, 1.0], inscr: 3 },
-    rectFem: { F: 12, tend: [0.03, 0.12, 0.84, 0.97], shape: 1 }, vastLat: { F: 16, tend: [0.02, 0.08, 0.86, 0.98], shape: 1 },
-    vastMed: { F: 10, tend: [0.0, 0.05, 0.88, 0.99], shape: 1 }, adductor: { F: 12, tend: [0.02, 0.1, 0.9, 0.99], shape: 1 },
-    hamstr: { F: 12, tend: [0.03, 0.1, 0.8, 0.95], shape: 1 }, gluteMax: { F: 22, tend: [0.02, 0.08, 0.86, 0.98], shape: 1 },
-    gastroc: { F: 12, tend: [0.04, 0.12, 0.72, 0.9], shape: 1 }, soleus: { F: 8, tend: [0.03, 0.1, 0.7, 0.9], shape: 1 },
+    rectFem: { F: 9, tend: [0.0, 0.07, 0.74, 0.86], shape: 2 }, vastLat: { F: 18, tend: [0.0, 0.05, 0.86, 0.97], shape: 2 },
+    vastMed: { F: 11, tend: [0.0, 0.03, 0.9, 0.99], shape: 2 }, _quadTendon: { F: 6, tend: [0.0, 0.0, 0.0, 0.01], shape: 2 }, adductor: { F: 12, tend: [0.02, 0.1, 0.9, 0.99], shape: 2 },
+    hamstr: { F: 12, tend: [0.03, 0.1, 0.8, 0.95], shape: 2 }, gluteMax: { F: 22, tend: [0.02, 0.08, 0.86, 0.98], shape: 2 },
+    gastroc: { F: 9, tend: [0.04, 0.12, 0.78, 0.95], shape: 2 }, soleus: { F: 8, tend: [0.03, 0.1, 0.7, 0.9], shape: 2 },
     teres: { F: 10, tend: [0.03, 0.12, 0.78, 0.93] }, deltP: { F: 30, tend: [0.03, 0.09, 0.84, 0.96] }, deltA: { F: 30, tend: [0.03, 0.09, 0.84, 0.96] }, deltM: { F: 30, tend: [0.03, 0.09, 0.84, 0.96] }, _scm: { F: 8, tend: [0.05, 0.2, 0.85, 0.97] },
     biceps: { F: 14, tend: [0.06, 0.20, 0.80, 0.93] }, triceps: { F: 16, tend: [0.04, 0.14, 0.70, 0.90] },
     brach: { F: 10, tend: [0.02, 0.08, 0.80, 0.94] }, brad: { F: 10, tend: [0.02, 0.08, 0.58, 0.80] }, forearm: { F: 12, tend: [0.02, 0.08, 0.55, 0.80] }
@@ -774,7 +774,7 @@
   const FIB_COLOR = [
     'float fa = vFib.x, fv = vFib.y, fz = vFib.z;',
     /* overlay muscles: discard outside a lens-shaped outline, so the edge is smooth whatever the triangles */
-    'if (uShape > 0.5) { float hw = 0.5 * pow(max(sin(3.14159265 * clamp(fv, 0.0, 1.0)), 0.0), 0.45);',
+    'if (uShape > 0.5) { float hw = uShape > 1.5 ? 0.5 : 0.5 * pow(max(sin(3.14159265 * clamp(fv, 0.0, 1.0)), 0.0), 0.45);',
     '  if (fv < 0.0 || fv > 1.0 || abs(fz - 0.5) > hw) discard; fz = 0.5 + (fz - 0.5) * 0.5 / max(hw, 0.001); }',
     'float fWarp = fa + 0.55 * fNoise(vec2(fa * 0.5, fv * 1.6)) + 0.10 * fNoise(vec2(fa * 1.9, fv * 4.5));',
     'float fAA = 1.0 - smoothstep(0.16, 0.85, fwidth(fWarp));',
@@ -821,7 +821,7 @@
     m.envMapIntensity = 0.5;
     m.userData.u = {
       uTend: { value: new THREE.Vector4(cfg.tend[0], cfg.tend[1], cfg.tend[2], cfg.tend[3]) },
-      uBump: { value: 0.0011 }, uInscr: { value: cfg.inscr || 0 }, uTendCol: { value: TENDON }, uShape: { value: cfg.shape ? 1 : 0 }
+      uBump: { value: 0.0011 }, uInscr: { value: cfg.inscr || 0 }, uTendCol: { value: TENDON }, uShape: { value: cfg.shape || 0 }
     };
     if (cfg.shape) { m.polygonOffset = true; m.polygonOffsetFactor = -2; m.polygonOffsetUnits = -2; }
     m.extensions = { derivatives: true };
@@ -928,62 +928,111 @@
   const RG = bodyMesh.geometry, RP = RG.attributes.position.array, RN = RG.attributes.normal.array;
   const RSI = RG.attributes.skinIndex.array, RSW = RG.attributes.skinWeight.array, RIDX = unb64(AB.idxBody, Uint16Array), NBODY = AB.meta.counts.body;
   const ARMSEG = SEGS.map((n) => /^(arm|fore|hand|clav)/.test(n));
-  function limbParam(a, b, th, tr) {
-    return function (p, sd) {
-      const s = sd > 0 ? 'L' : 'R', A = MJ[a + s], B = MJ[b + s], L = V.len(V.sub(B, A)), ax = V.norm(V.sub(B, A));
-      /* angle around the bone: 0 = front, +90 = outer side, ±180 = back, −90 = inner side */
-      const fwd = V.norm(V.sub([0, 0, 1], V.mul(ax, ax[2])));
-      const lat0 = V.sub([sd, 0, 0], V.mul(ax, ax[0] * sd)), lat = V.norm(V.sub(lat0, V.mul(fwd, V.dot(lat0, fwd))));
-      const dp = V.sub(p, A), t = V.dot(dp, ax) / L, dd = V.sub(dp, V.mul(ax, t * L));
-      const th0 = Math.atan2(V.dot(dd, lat), V.dot(dd, fwd)) * 180 / Math.PI;
-      const mid = (th[0] + th[1]) / 2; let dth = th0 - mid; dth -= 360 * Math.round(dth / 360);
-      return [0.5 + dth / (th[1] - th[0]), (t - tr[0]) / (tr[1] - tr[0])];
-    };
+  /* Each muscle is a fine grid (across × along) laid over its outline. Every grid point is found on the rest-pose skin
+     by casting a ray out from the bone (or backward, for the glute), and takes the skin's normal and bone weights
+     at the hit, so the muscle is smooth however coarse the body mesh is. */
+  function limbFrame(a, b, sd) {
+    const s = sd > 0 ? 'L' : 'R', A = MJ[a + s], B = MJ[b + s], L = V.len(V.sub(B, A)), ax = V.norm(V.sub(B, A));
+    /* angle around the bone: 0 = front, +90 = outer side, ±180 = back, −90 = inner side */
+    const fwd = V.norm(V.sub([0, 0, 1], V.mul(ax, ax[2])));
+    const lat0 = V.sub([sd, 0, 0], V.mul(ax, ax[0] * sd)), lat = V.norm(V.sub(lat0, V.mul(fwd, V.dot(lat0, fwd))));
+    return { A, L, ax, fwd, lat };
   }
-  function gluteParam(p, sd) {
-    if (p[2] > 0.0) return null;
-    const O = [0.015, 0.075], I = [0.19, -0.125], d = V.norm([I[0] - O[0], I[1] - O[1], 0]), Lg = Math.hypot(I[0] - O[0], I[1] - O[1]);
-    const q = [p[0] * sd - O[0], p[1] - O[1]], perp = [-d[1], d[0]];
-    return [0.5 + (q[0] * perp[0] + q[1] * perp[1]) / 0.215, (q[0] * d[0] + q[1] * d[1]) / Lg];
+  /* rows [t, θmin, θmax]: t = 0 at the proximal joint, 1 at the distal one */
+  function rowsAt(rows, al) {
+    const t = rows[0][0] + (rows[rows.length - 1][0] - rows[0][0]) * al;
+    let j = 0; while (j < rows.length - 2 && t > rows[j + 1][0]) j++;
+    const r0 = rows[j], r1 = rows[j + 1], u = Math.max(0, Math.min(1, (t - r0[0]) / (r1[0] - r0[0]))), e = u * u * (3 - 2 * u);
+    return [t, r0[1] + (r1[1] - r0[1]) * e, r0[2] + (r1[2] - r0[2]) * e];
+  }
+  const TRIS = []; for (let f = 0; f < RIDX.length; f += 3) TRIS.push(f);
+  function rayHit(o, d, cand) {
+    let best = null, bt = 1e9;
+    for (let c = 0; c < cand.length; c++) {
+      const f = cand[c], ia = RIDX[f] * 3, ib = RIDX[f + 1] * 3, ic = RIDX[f + 2] * 3;
+      const e1x = RP[ib] - RP[ia], e1y = RP[ib + 1] - RP[ia + 1], e1z = RP[ib + 2] - RP[ia + 2];
+      const e2x = RP[ic] - RP[ia], e2y = RP[ic + 1] - RP[ia + 1], e2z = RP[ic + 2] - RP[ia + 2];
+      const px = d[1] * e2z - d[2] * e2y, py = d[2] * e2x - d[0] * e2z, pz = d[0] * e2y - d[1] * e2x;
+      const det = e1x * px + e1y * py + e1z * pz; if (Math.abs(det) < 1e-12) continue;
+      const inv = 1 / det, tx = o[0] - RP[ia], ty = o[1] - RP[ia + 1], tz = o[2] - RP[ia + 2];
+      const u = (tx * px + ty * py + tz * pz) * inv; if (u < 0 || u > 1) continue;
+      const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x;
+      const v = (d[0] * qx + d[1] * qy + d[2] * qz) * inv; if (v < 0 || u + v > 1) continue;
+      const t = (e2x * qx + e2y * qy + e2z * qz) * inv;
+      if (t > 1e-4 && t < bt) { bt = t; best = [f, 1 - u - v, u, v]; }
+    }
+    return best;
   }
   function Overlay(def, sd) {
-    const prm = new Float32Array(NBODY * 2).fill(NaN);
-    for (let i = 0; i < NBODY; i++) {
-      if (RP[i * 3] * sd < 0.004) continue;
-      let arm = 0; for (let k = 0; k < 4; k++) if (ARMSEG[RSI[i * 4 + k]]) arm += RSW[i * 4 + k];
-      if (arm > 0.2) continue;
-      if (def.back && RN[i * 3 + 2] > 0.35) continue;
-      const r = def.param([RP[i * 3], RP[i * 3 + 1], RP[i * 3 + 2]], sd);
-      if (r) { prm[i * 2] = r[0]; prm[i * 2 + 1] = r[1]; }
+    const NU = def.nu || 14, NV = def.nv || 36, n = (NU + 1) * (NV + 1);
+    let ray, cand;
+    if (def.glute) {
+      /* back view: from the sacrum (medial, high) to the outer thigh (lateral, low) */
+      const O = [0.015, 0.075], I = [0.19, -0.125], dd = V.norm([I[0] - O[0], I[1] - O[1], 0]), Lg = Math.hypot(I[0] - O[0], I[1] - O[1]), perp = [-dd[1], dd[0]];
+      ray = (ac, al) => {
+        const w = def.width(al), x = O[0] + dd[0] * al * Lg + perp[0] * (ac - 0.5) * w, y = O[1] + dd[1] * al * Lg + perp[1] * (ac - 0.5) * w;
+        return [[x * sd, y, 0.02], [0, 0, -1]];
+      };
+      cand = TRIS.filter((f) => { const a = RIDX[f] * 3; return RP[a] * sd > -0.01 && RP[a + 2] < 0.03 && RP[a + 1] > -0.3 && RP[a + 1] < 0.22 && Math.abs(RP[a]) < 0.3; });
+    } else {
+      const F = limbFrame(def.a, def.b, sd);
+      ray = (ac, al) => {
+        const r = rowsAt(def.rows, al), th = (r[1] + (r[2] - r[1]) * ac) * Math.PI / 180;
+        return [V.add(F.A, V.mul(F.ax, r[0] * F.L)), V.add(V.mul(F.fwd, Math.cos(th)), V.mul(F.lat, Math.sin(th)))];
+      };
+      const tA = def.rows[0][0] - 0.12, tB = def.rows[def.rows.length - 1][0] + 0.12;
+      cand = TRIS.filter((f) => {
+        let arm = 0; const vi = RIDX[f];
+        for (let k = 0; k < 4; k++) if (ARMSEG[RSI[vi * 4 + k]]) arm += RSW[vi * 4 + k];
+        if (arm > 0.2) return false;
+        const p = [RP[vi * 3], RP[vi * 3 + 1], RP[vi * 3 + 2]], dp = V.sub(p, F.A), t = V.dot(dp, F.ax) / F.L;
+        if (t < tA || t > tB || p[0] * sd < -0.01) return false;
+        return V.len(V.sub(dp, V.mul(F.ax, t * F.L))) < 0.2;
+      });
     }
-    const inside = (i) => prm[i * 2] > -0.12 && prm[i * 2] < 1.12 && prm[i * 2 + 1] > -0.06 && prm[i * 2 + 1] < 1.06;
-    const map = new Map(), verts = [], idx = [];
-    for (let f = 0; f < RIDX.length; f += 3) {
-      const a = RIDX[f], b = RIDX[f + 1], c = RIDX[f + 2];
-      if (!(inside(a) && inside(b) && inside(c))) continue;
-      [a, b, c].forEach((v) => { if (!map.has(v)) { map.set(v, verts.length); verts.push(v); } idx.push(map.get(v)); });
-    }
-    const n = verts.length;
     this.rest = new Float32Array(n * 3); this.si = new Uint16Array(n * 4); this.sw = new Float32Array(n * 4); this.ac = new Float32Array(n * 2);
-    let best = 9; this.anchorI = 0;
-    for (let j = 0; j < n; j++) {
-      const v = verts[j], ac = prm[v * 2], al = prm[v * 2 + 1];
-      const lens = Math.max(0, 1 - Math.pow(2 * ac - 1, 2)), bel = Math.pow(Math.max(0, Math.sin(Math.PI * Math.min(1, Math.max(0, al)))), 0.6);
-      const off = 0.0016 + def.thick * lens * bel;
-      for (let k = 0; k < 3; k++) this.rest[j * 3 + k] = RP[v * 3 + k] + RN[v * 3 + k] * off;
-      for (let k = 0; k < 4; k++) { this.si[j * 4 + k] = RSI[v * 4 + k]; this.sw[j * 4 + k] = RSW[v * 4 + k]; }
+    const ok = new Uint8Array(n), kpk = def.peak ? Math.log(0.5) / Math.log(def.peak) : 1;
+    for (let jv = 0; jv <= NV; jv++) for (let iu = 0; iu <= NU; iu++) {
+      const j = jv * (NU + 1) + iu, ac = iu / NU, al = jv / NV, r = ray(ac, al), h = rayHit(r[0], r[1], cand);
       this.ac[j * 2] = ac; this.ac[j * 2 + 1] = al;
-      const dist = Math.abs(ac - 0.5) + Math.abs(al - (def.anchorV || 0.5)); if (dist < best) { best = dist; this.anchorI = j; }
+      if (!h) continue;
+      ok[j] = 1;
+      const vs = [RIDX[h[0]], RIDX[h[0] + 1], RIDX[h[0] + 2]], b = [h[1], h[2], h[3]];
+      const pos = [0, 0, 0], nr = [0, 0, 0], wm = {};
+      for (let q = 0; q < 3; q++) {
+        for (let k = 0; k < 3; k++) { pos[k] += b[q] * RP[vs[q] * 3 + k]; nr[k] += b[q] * RN[vs[q] * 3 + k]; }
+        for (let k = 0; k < 4; k++) { const bi = RSI[vs[q] * 4 + k]; wm[bi] = (wm[bi] || 0) + b[q] * RSW[vs[q] * 4 + k]; }
+      }
+      const nn = V.norm(nr), top = Object.keys(wm).map((k) => [+k, wm[k]]).sort((x, y) => y[1] - x[1]).slice(0, 4), tw = top.reduce((a2, x) => a2 + x[1], 0) || 1;
+      top.forEach((x, k) => { this.si[j * 4 + k] = x[0]; this.sw[j * 4 + k] = x[1] / tw; });
+      /* thickness: full across the middle, thin at the edges; thickest at `peak` along the muscle; thin over the tendon */
+      const lens = Math.pow(Math.max(0, 1 - Math.pow(2 * ac - 1, 2)), def.flat || 1);
+      const bel = Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(al, kpk))), 0.6);
+      const tend = def.tendonThin ? Math.max(0.15, 1 - Math.max(0, al - def.tendonThin) / (1 - def.tendonThin)) : 1;
+      const off = 0.0014 + def.thick * lens * bel * tend;
+      for (let k = 0; k < 3; k++) this.rest[j * 3 + k] = pos[k] + nn[k] * off;
     }
+    const idx = [];
+    for (let jv = 0; jv < NV; jv++) for (let iu = 0; iu < NU; iu++) {
+      const a = jv * (NU + 1) + iu, b2 = a + 1, c = a + NU + 1, d = c + 1;
+      if (ok[a] && ok[c] && ok[b2]) idx.push(a, c, b2);
+      if (ok[b2] && ok[c] && ok[d]) idx.push(b2, c, d);
+    }
+    this.anchorI = Math.round((def.anchorV || 0.5) * NV) * (NU + 1) + Math.round(NU / 2);
     const g = new THREE.BufferGeometry();
     this.pos = new Float32Array(n * 3);
     g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3)); g.setIndex(idx);
     this.mesh = new THREE.Mesh(g); this.mesh.castShadow = false; this.mesh.userData.noCast = true;
-    this.anchor = [0, 0, 0]; this.normal = [0, 0, 1]; this.n = n;
+    this.anchor = [0, 0, 0]; this.normal = [0, 0, 1]; this.n = n; this.def = def; this.ok = ok;
   }
   Overlay.prototype.initFib = function (F) {
     const fb = new Float32Array(this.n * 3);
-    for (let j = 0; j < this.n; j++) { fb[j * 3] = this.ac[j * 2] * F; fb[j * 3 + 1] = this.ac[j * 2 + 1]; fb[j * 3 + 2] = this.ac[j * 2]; }
+    /* penn: fibres slant toward the tendon; bip: bipennate, fibres meet a central tendon in a V */
+    const penn = this.def.penn || 0, bip = this.def.bip;
+    for (let j = 0; j < this.n; j++) {
+      const ac = this.ac[j * 2], al = this.ac[j * 2 + 1];
+      fb[j * 3] = (bip ? Math.abs(ac - 0.5) * 2 : ac) * F + al * penn * F; fb[j * 3 + 1] = al; fb[j * 3 + 2] = ac;
+    }
     this.mesh.geometry.setAttribute('fib', new THREE.BufferAttribute(fb, 3));
   };
   Overlay.prototype.update = function () {
@@ -1004,14 +1053,20 @@
     this.done = true;
   };
   const LEG_MUSCLES = [
-    { key: 'rectFem', param: limbParam('hip', 'knee', [-24, 24], [0.05, 0.88]), thick: 0.007 },
-    { key: 'vastLat', param: limbParam('hip', 'knee', [26, 112], [0.16, 0.95]), thick: 0.008 },
-    { key: 'vastMed', param: limbParam('hip', 'knee', [-84, -24], [0.48, 0.98]), thick: 0.008, anchorV: 0.6 },
-    { key: 'adductor', param: limbParam('hip', 'knee', [-152, -88], [0.02, 0.64]), thick: 0.006 },
-    { key: 'hamstr', param: limbParam('hip', 'knee', [122, 238], [0.3, 0.93]), thick: 0.007 },
-    { key: 'gluteMax', param: gluteParam, thick: 0.01, back: true },
-    { key: 'gastroc', param: limbParam('knee', 'ankle', [112, 248], [0.0, 0.56]), thick: 0.008 },
-    { key: 'soleus', param: limbParam('knee', 'ankle', [62, 116], [0.36, 0.84]), thick: 0.004 }
+    /* Quadriceps. Rectus femoris: spindle down the front, bipennate, ends in the quadriceps tendon above the kneecap.
+       Vastus lateralis: wide on the outer thigh, curving toward the kneecap. Vastus medialis: teardrop above the inner knee. */
+    { key: 'rectFem', a: 'hip', b: 'knee', rows: [[0.05, -4, 4], [0.18, -15, 14], [0.42, -23, 21], [0.66, -19, 17], [0.8, -12, 11], [0.9, -8, 8]],
+      thick: 0.013, peak: 0.42, bip: true, penn: 0.55, tendonThin: 0.78, flat: 0.7, nu: 12, nv: 40 },
+    { key: 'vastLat', a: 'hip', b: 'knee', rows: [[0.12, 30, 88], [0.26, 20, 112], [0.5, 24, 116], [0.7, 20, 106], [0.84, 14, 78], [0.95, 10, 38]],
+      thick: 0.016, peak: 0.5, penn: 0.5, flat: 0.55, anchorV: 0.45, nu: 18, nv: 40 },
+    { key: 'vastMed', a: 'hip', b: 'knee', rows: [[0.46, -36, -25], [0.62, -60, -21], [0.78, -76, -14], [0.9, -66, -10], [0.98, -34, -9]],
+      thick: 0.018, peak: 0.74, penn: -0.9, flat: 0.55, anchorV: 0.7, nu: 14, nv: 30 },
+    { key: '_quadTendon', a: 'hip', b: 'knee', rows: [[0.88, -9, 9], [0.94, -12, 12], [1.02, -10, 10]], thick: 0.004, nu: 8, nv: 10 },
+    { key: 'adductor', a: 'hip', b: 'knee', rows: [[0.02, -150, -96], [0.3, -156, -88], [0.64, -132, -92]], thick: 0.008, peak: 0.35, penn: 0.3, flat: 0.6 },
+    { key: 'hamstr', a: 'hip', b: 'knee', rows: [[0.3, 140, 222], [0.55, 128, 236], [0.8, 140, 224], [0.93, 150, 212]], thick: 0.01, peak: 0.45, flat: 0.6 },
+    { key: 'gluteMax', glute: true, width: (al) => 0.2 * (0.7 + 0.3 * Math.sin(Math.PI * al)), thick: 0.012, peak: 0.4, flat: 0.5, penn: 0.15, nu: 18, nv: 30 },
+    { key: 'gastroc', a: 'knee', b: 'ankle', rows: [[0.0, 130, 230], [0.2, 104, 256], [0.42, 118, 242], [0.58, 150, 210]], thick: 0.013, peak: 0.35, bip: true, penn: 0.4, flat: 0.6 },
+    { key: 'soleus', a: 'knee', b: 'ankle', rows: [[0.36, 72, 108], [0.6, 66, 116], [0.84, 88, 112]], thick: 0.006, peak: 0.5, penn: 0.3 }
   ];
 
   const belly = (v, p) => 0.16 + 0.84 * Math.pow(Math.sin(Math.PI * v), p || 0.75);
@@ -1198,6 +1253,7 @@
   function paint() {
     for (let i = 0; i < allObjs.length; i++) {
       const o = allObjs[i], x = EX.muscles[o.key], mat = o.mesh.material;
+      if (o.key === '_quadTendon') { o.mesh.visible = !!EX.muscles.rectFem; mat.color.copy(TENDON); mat.emissive.setRGB(0, 0, 0); continue; }
       if (!x) { o.mesh.visible = false; continue; }
       const tc = TIER[x.tier];
       if (tc) mat.color.copy(NEUTRAL).lerp(tc, 0.3 + 0.7 * live[o.key]); else mat.color.copy(NEUTRAL);

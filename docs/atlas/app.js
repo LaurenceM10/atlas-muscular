@@ -170,7 +170,7 @@
     select(EX.muscles[state.selected] ? state.selected : EX.defaultMuscle, true);
     document.querySelectorAll('#exnav .ex').forEach((b) => {
       const on = b.dataset.key === key; b.classList.toggle('on', on);
-      if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+      if (on) { b.setAttribute('aria-current', 'page'); const n = b.parentNode; n.scrollLeft = b.offsetLeft - n.offsetLeft - 24; } else b.removeAttribute('aria-current');
     });
     state.t = 0;
   }
@@ -672,6 +672,61 @@
       }
     };
   };
+  /* Seated leg extension and leg curl. Both have a backrest, a short seat, a lever that turns about the knee and a stack behind.
+     Extension: the roller sits on the front of the ankles. Curl: behind the calves, with a pad holding the thighs down. */
+  BUILD.knee = function (ex) {
+    const kin = ex.kin, g = new THREE.Group(); scene.add(g); PARENT = g;
+    const prep = K.prepare(kin), Y = kin.hipY, curl = kin.curl, p0 = K.pose(0, prep), knee = p0.legs[1].K, SX = -0.30, TZ = -0.86;
+    /* the curl's seat is see-through: the muscles that matter are pressed against it */
+    const seatMat = curl ? new THREE.MeshStandardMaterial({ color: col(0x55636F), roughness: 0.6, transparent: true, opacity: 0.22, depthWrite: false }) : padMat;
+    const seatL = knee[2] - 0.09 + 0.14, seat = roundedPad(0.44, seatL, 0.06);
+    seat.material = seatMat; seat.position.set(0, Y - 0.156, seatL / 2 - 0.14); seat.rotation.x = -V.rad(kin.thighUp || 0); seat.userData.noCast = !!curl;
+    /* frame: a spine on the floor, posts, and side rails that carry the seat without hiding the thighs */
+    box(0.07, 0.05, knee[2] - TZ + 0.2, 0, 0.025, (knee[2] + TZ) / 2, frameMat);
+    box(0.66, 0.05, 0.07, 0, 0.025, knee[2] + 0.06, frameMat); box(0.62, 0.05, 0.07, 0, 0.025, TZ, frameMat);
+    box(0.07, Y - 0.2, 0.07, 0, (Y - 0.2) / 2, -0.10, frameMat);
+    [-1, 1].forEach((sd) => box(0.035, 0.035, seatL - 0.04, sd * 0.2, Y - 0.2, seatL / 2 - 0.14, frameMat));
+    box(0.05, knee[1], 0.05, SX, knee[1] / 2, knee[2], frameMat);
+    box(0.05, 0.05, knee[2] + 0.1, SX, Y - 0.2, knee[2] / 2 - 0.05, frameMat); box(0.32, 0.05, 0.05, SX / 2, Y - 0.2, -0.10, frameMat);
+    /* backrest, in the torso frame */
+    const car = new THREE.Group(); car.matrixAutoUpdate = false; g.add(car); PARENT = car;
+    const fr = prep.fr; car.matrix.makeBasis(v3(fr.R), v3(fr.U), v3(fr.F)); car.matrix.setPosition(fr.o[0], fr.o[1], fr.o[2]);
+    const back = roundedPad(0.40, 0.62, 0.06); back.rotation.x = Math.PI / 2; back.position.set(0, 0.34, -0.155);
+    box(0.08, 0.72, 0.05, 0, 0.24, -0.20, frameMat);
+    PARENT = g;
+    /* handles beside the hips */
+    [-1, 1].forEach((sd) => {
+      const h = kin.handles, x = kin.gripHalf;
+      place(limb(0.016, 0.016, padMat), [sd * (x - 0.06), h[1], h[2]], [sd * (x + 0.07), h[1], h[2]]);
+      place(limb(0.012, 0.012, rodMat), [sd * (x + 0.06), h[1], h[2]], [sd * (x + 0.06), Y - 0.2, h[2]]);
+      place(limb(0.012, 0.012, rodMat), [sd * (x + 0.06), Y - 0.2, h[2]], [sd * 0.2, Y - 0.2, h[2]]);
+    });
+    if (curl) {
+      const t = V.add(p0.legs[1].H, V.mul(prep.T, 0.33)), y = t[1] + 0.142;
+      place(limb(0.05, 0.05, padMat), [-0.25, y, t[2]], [0.25, y, t[2]]);
+      place(limb(0.014, 0.014, rodMat), [SX, y, t[2]], [0.25, y, t[2]]); place(limb(0.018, 0.018, rodMat), [SX, y, t[2]], [SX, knee[1], knee[2]]);
+    }
+    /* weight tower behind */
+    [-1, 1].forEach((sd) => {
+      box(0.05, 1.42, 0.05, sd * 0.17, 0.71, TZ, frameMat);
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 1.36, 8), rodMat); rod.position.set(sd * 0.07, 0.70, TZ); g.add(rod);
+    });
+    box(0.40, 0.06, 0.06, 0, 1.42, TZ, frameMat); pulleyAt(1.34, TZ);
+    const st = makeStack(TZ), cable = limb(0.0045, 0.0045, cableMat);
+    /* lever: turns about the knee axis */
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 24), plateMat); hub.rotation.z = Math.PI / 2; hub.position.set(SX + 0.045, knee[1], knee[2]); g.add(hub);
+    const arm = limb(0.02, 0.02, frameMat), cross = limb(0.013, 0.013, rodMat), roll = limb(0.047, 0.047, padMat);
+    PARENT = scene;
+    return {
+      group: g,
+      update: function (p, lift) {
+        const c = V.add([0, knee[1], knee[2]], V.add(V.mul(p.shinDir, curl ? 0.36 : 0.385), V.mul(p.shinFront, curl ? -0.108 : 0.092)));
+        place(arm, [SX + 0.045, knee[1], knee[2]], [SX + 0.045, c[1], c[2]]);
+        place(cross, [SX + 0.045, c[1], c[2]], [0.27, c[1], c[2]]); place(roll, [-0.235, c[1], c[2]], [0.255, c[1], c[2]]);
+        st.moving.position.y = lift; place(cable, [0, st.top + 0.03 + lift, TZ], [0, 1.34, TZ]);
+      }
+    };
+  };
   const machines = {};
   Object.keys(D.exercises).forEach((k) => { machines[k] = BUILD[D.exercises[k].machine](D.exercises[k]); machines[k].group.visible = k === exKey; });
 
@@ -757,6 +812,7 @@
     pec: { F: 24, tend: [0.02, 0.08, 0.80, 0.94] }, abs: { F: 6, tend: [0.0, 0.05, 0.95, 1.0], inscr: 3 },
     rectFem: { F: 9, tend: [0.0, 0.07, 0.74, 0.86], shape: 2 }, vastLat: { F: 18, tend: [0.0, 0.05, 0.86, 0.97], shape: 2 },
     vastMed: { F: 11, tend: [0.0, 0.03, 0.9, 0.99], shape: 2 }, _quadTendon: { F: 6, tend: [0.0, 0.0, 0.0, 0.01], shape: 2 }, adductor: { F: 12, tend: [0.02, 0.1, 0.9, 0.99], shape: 2 },
+    bicFem: { F: 10, tend: [0.0, 0.07, 0.76, 0.93], shape: 2 }, semiten: { F: 8, tend: [0.0, 0.06, 0.66, 0.84], shape: 2 }, semimem: { F: 8, tend: [0.0, 0.1, 0.84, 0.97], shape: 2 },
     hamstr: { F: 12, tend: [0.03, 0.1, 0.8, 0.95], shape: 2 }, gluteMax: { F: 22, tend: [0.02, 0.08, 0.86, 0.98], shape: 2 },
     gastroc: { F: 9, tend: [0.04, 0.12, 0.78, 0.95], shape: 2 }, soleus: { F: 8, tend: [0.03, 0.1, 0.7, 0.9], shape: 2 },
     teres: { F: 10, tend: [0.03, 0.12, 0.78, 0.93] }, deltP: { F: 30, tend: [0.03, 0.09, 0.84, 0.96] }, deltA: { F: 30, tend: [0.03, 0.09, 0.84, 0.96] }, deltM: { F: 30, tend: [0.03, 0.09, 0.84, 0.96] }, _scm: { F: 8, tend: [0.05, 0.2, 0.85, 0.97] },
@@ -1062,6 +1118,13 @@
       thick: 0.018, peak: 0.74, penn: -0.9, flat: 0.55, anchorV: 0.7, nu: 14, nv: 30 },
     { key: '_quadTendon', a: 'hip', b: 'knee', rows: [[0.88, -9, 9], [0.94, -12, 12], [1.02, -10, 10]], thick: 0.004, nu: 8, nv: 10 },
     { key: 'adductor', a: 'hip', b: 'knee', rows: [[0.02, -150, -96], [0.3, -156, -88], [0.64, -132, -92]], thick: 0.008, peak: 0.35, penn: 0.3, flat: 0.6 },
+    /* Hamstrings one by one (leg curl). Biceps femoris runs to the outer knee, the other two to the inner knee; the hollow behind the knee opens between them. */
+    { key: 'bicFem', a: 'hip', b: 'knee', rows: [[0.24, 168, 190], [0.42, 138, 183], [0.65, 118, 177], [0.84, 109, 156], [1.0, 108, 126]],
+      thick: 0.015, peak: 0.45, penn: 0.45, flat: 0.55, tendonThin: 0.8, nu: 14, nv: 40 },
+    { key: 'semiten', a: 'hip', b: 'knee', rows: [[0.24, 190, 210], [0.42, 184, 220], [0.62, 180, 222], [0.8, 200, 224], [1.0, 226, 238]],
+      thick: 0.014, peak: 0.36, penn: -0.3, flat: 0.55, tendonThin: 0.68, nu: 12, nv: 40 },
+    { key: 'semimem', a: 'hip', b: 'knee', rows: [[0.4, 218, 228], [0.6, 220, 244], [0.8, 225, 252], [0.96, 239, 256]],
+      thick: 0.012, peak: 0.6, penn: 0.35, flat: 0.55, nu: 12, nv: 30 },
     { key: 'hamstr', a: 'hip', b: 'knee', rows: [[0.3, 140, 222], [0.55, 128, 236], [0.8, 140, 224], [0.93, 150, 212]], thick: 0.01, peak: 0.45, flat: 0.6 },
     { key: 'gluteMax', glute: true, width: (al) => 0.2 * (0.7 + 0.3 * Math.sin(Math.PI * al)), thick: 0.012, peak: 0.4, flat: 0.5, penn: 0.15, nu: 18, nv: 30 },
     { key: 'gastroc', a: 'knee', b: 'ankle', rows: [[0.0, 130, 230], [0.2, 104, 256], [0.42, 118, 242], [0.58, 150, 210]], thick: 0.013, peak: 0.35, bip: true, penn: 0.4, flat: 0.6 },

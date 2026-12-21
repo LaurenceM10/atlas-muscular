@@ -297,8 +297,39 @@
     return out;
   }
 
-  const prepare = (k) => (k.type === 'row' ? prepareRow(k) : k.type === 'squat' ? prepareSquat(k) : preparePull(k));
-  const pose = (s, prep) => (prep.k.type === 'row' ? poseRow(s, prep) : prep.k.type === 'squat' ? poseSquat(s, prep) : posePull(s, prep));
+  /* ---------- seated knee machines (leg extension, leg curl): only the knee moves; torso, thighs and hands stay put ---------- */
+  function prepareKnee(k) {
+    const lean = rad(k.lean), o = [0, k.hipY, 0], fr = frame(lean, o), th = rad(k.thighUp || 0);
+    const T = [0, Math.sin(th), Math.cos(th)], N = [0, Math.cos(th), -Math.sin(th)];   // along the thigh, and up out of the kneecap
+    const travel = rad(Math.abs(k.kneeEnd - k.kneeStart)) * 0.2;   // cable pulled by the cam
+    return { k, lean, o, fr, T, N, travel, barTop: o, barBot: o, s0: 0.002 };
+  }
+  /* s = 0 at the start of the rep … 1 at full contraction. */
+  function poseKnee(s, prep) {
+    const k = prep.k, fr = prep.fr, flex = lerp(k.kneeStart, k.kneeEnd, s), a = rad(flex), h = k.handles;
+    const d = add(mul(prep.T, Math.cos(a)), mul(prep.N, -Math.sin(a)));   // along the shin
+    const f = add(mul(prep.N, Math.cos(a)), mul(prep.T, Math.sin(a)));    // out of the front of the shin
+    const out = { s, lean: prep.lean, fr, sides: {}, legs: {}, head: toWorld(fr, BODY.headC), upRot: 0, bar: [0, h[1], h[2]], shinDir: d, shinFront: f };
+    for (const side of [-1, 1]) {
+      const G = [side * BODY.shoulderHalf, BODY.shoulderY, BODY.shoulderZ || 0], S = toWorld(fr, G), W = [side * k.gripHalf, h[1], h[2]];
+      const P = k.armPole, E = solveElbow(S, W, BODY.upperArm, BODY.forearm, [side * P[0], P[1], P[2]]);
+      out.sides[side] = { side, G, S, E, W, sc: scapula(G, side, 0, 0) };
+      const H = toWorld(fr, [side * BODY.hipHalf, 0, 0]), x = [side * 0.03, 0, 0];
+      const K1 = add(H, mul(norm(add(prep.T, x)), BODY.thigh)), A = add(K1, mul(norm(add(d, x)), BODY.shin));
+      out.legs[side] = { H, K: K1, A, foot: norm(add(mul(d, 0.36), mul(f, 0.93))) };
+    }
+    const r = out.sides[1], hum = norm(sub(r.E, r.S));
+    out.angles = {
+      shoulder: deg(Math.acos(Math.max(-1, Math.min(1, -dot(hum, fr.U))))),
+      elbow: 180 - deg(Math.acos(Math.max(-1, Math.min(1, dot(norm(sub(r.S, r.E)), norm(sub(r.W, r.E))))))),
+      knee: flex, hip: 180 - deg(Math.acos(Math.max(-1, Math.min(1, dot(fr.U, prep.T))))), lean: k.lean
+    };
+    return out;
+  }
+
+  const KINDS = { row: [prepareRow, poseRow], squat: [prepareSquat, poseSquat], knee: [prepareKnee, poseKnee] }, PULL = [preparePull, posePull];
+  const prepare = (k) => (KINDS[k.type] || PULL)[0](k);
+  const pose = (s, prep) => (KINDS[prep.k.type] || PULL)[1](s, prep);
 
   /* Time (0..1 of the cycle) → phase and s. */
   function timeline(t, tempo) {

@@ -10,6 +10,8 @@ Exercises so far:
 - Seated cable row, wide grip (`#remo-abierto`)
 - Hack squat to parallel (`#sentadilla-hack`)
 - Deep hack squat (`#sentadilla-hack-profunda`)
+- Seated leg extension (`#extension-rodilla`)
+- Seated leg curl (`#curl-femoral-sentado`)
 
 ## How it works
 

@@ -97,11 +97,26 @@ function squat(ex, prep) {
   if (bot.angles.hip < 60) bad('hips barely flex at the bottom');
 }
 
+function knee(ex, prep) {
+  const k = ex.kin, a = K.pose(0, prep), b = K.pose(1, prep), foot0 = Math.min(a.legs[1].A[1], b.legs[1].A[1]);
+  for (let i = 0; i <= 20; i++) {
+    const p = K.pose(i / 20, prep), L = p.legs[1];
+    if (Math.abs(v.len(v.sub(L.K, L.H)) - BODY.thigh) > 1e-4 || Math.abs(v.len(v.sub(L.A, L.K)) - BODY.shin) > 1e-4) bad('leg length at ' + i / 20);
+    if (v.len(v.sub(L.K, a.legs[1].K)) > 1e-6) bad('knee drifts off the machine axis at ' + i / 20);
+    const inner = 180 - v.deg(Math.acos(v.dot(v.norm(v.sub(L.H, L.K)), v.norm(v.sub(L.A, L.K)))));
+    if (Math.abs(inner - p.angles.knee) > 4) bad('knee angle does not match the legs at ' + i / 20);
+    let low = 9; for (let j = 0; j <= 20; j++) low = Math.min(low, K.pose(j / 20, prep).legs[1].A[1]);
+    if (low < 0.12) bad('feet hit the floor');
+  }
+  console.log('  knee ' + a.angles.knee + '° → ' + b.angles.knee + '°, hip flexion ' + a.angles.hip.toFixed(0) + '°, elbow ' + a.angles.elbow.toFixed(0) + '°, ankle height ' + foot0.toFixed(2) + ' m');
+  if (k.curl ? !(b.angles.knee > a.angles.knee) : !(b.angles.knee < a.angles.knee)) bad('knee moves the wrong way');
+}
+
 Object.keys(D.exercises).forEach((key) => {
   const ex = D.exercises[key], prep = K.prepare(ex.kin), before = fails;
   console.log(key + ': travel ' + prep.travel.toFixed(3) + ' m');
   common(key, ex, prep);
-  (ex.kin.type === 'row' ? row : ex.kin.type === 'squat' ? squat : pulldown)(ex, prep);
+  (ex.kin.type === 'row' ? row : ex.kin.type === 'squat' ? squat : ex.kin.type === 'knee' ? knee : pulldown)(ex, prep);
   console.log(fails === before ? '  OK' : '  ' + (fails - before) + ' FAILS');
 });
 console.log(fails ? fails + ' FAILS IN TOTAL' : 'ALL OK');

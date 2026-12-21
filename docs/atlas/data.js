@@ -29,6 +29,9 @@
     gluteMax: { name: 'Glúteo mayor', short: 'Glúteo mayor', latin: 'Gluteus maximus', origin: 'Cresta ilíaca posterior, sacro y cóccix', insertion: 'Tuberosidad glútea del fémur y cintilla iliotibial', labelSide: 1 },
     adductor: { name: 'Aductores (aductor mayor)', short: 'Aductores', latin: 'Adductor magnus et longus', origin: 'Rama del pubis e isquion', insertion: 'Línea áspera y tubérculo aductor del fémur', labelSide: -1 },
     hamstr: { name: 'Isquiotibiales', short: 'Isquiotibiales', latin: 'Biceps femoris, semitendinosus, semimembranosus', origin: 'Tuberosidad isquiática', insertion: 'Cabeza del peroné y cara medial de la tibia', labelSide: 1 },
+    bicFem: { name: 'Bíceps femoral', short: 'Bíceps femoral', latin: 'Biceps femoris', origin: 'Tuberosidad isquiática (cabeza larga) y línea áspera del fémur (cabeza corta)', insertion: 'Cabeza del peroné', labelSide: 1 },
+    semiten: { name: 'Semitendinoso', short: 'Semitendinoso', latin: 'Semitendinosus', origin: 'Tuberosidad isquiática', insertion: 'Cara medial de la tibia (pata de ganso)', labelSide: -1 },
+    semimem: { name: 'Semimembranoso', short: 'Semimembranoso', latin: 'Semimembranosus', origin: 'Tuberosidad isquiática', insertion: 'Cóndilo medial de la tibia', labelSide: -1 },
     gastroc: { name: 'Gemelos', short: 'Gemelos', latin: 'Gastrocnemius', origin: 'Cóndilos del fémur', insertion: 'Calcáneo (tendón de Aquiles)', labelSide: 1 },
     soleus: { name: 'Sóleo', short: 'Sóleo', latin: 'Soleus', origin: 'Cara posterior de la tibia y el peroné', insertion: 'Calcáneo (tendón de Aquiles)', labelSide: -1 },
     abs: { name: 'Recto abdominal', short: 'Recto abdominal', latin: 'Rectus abdominis', origin: 'Pubis', insertion: 'Cartílagos costales 5–7 y apófisis xifoides', labelSide: -1 }
@@ -96,6 +99,18 @@
       cite: 'Krause Neto W., Krause T.L.V., Gama E.F. (2025). The impact of resistance training on gluteus maximus hypertrophy: a systematic review and meta-analysis. Front Physiol 16:1542334.',
       url: 'https://www.frontiersin.org/journals/physiology/articles/10.3389/fphys.2025.1542334/full',
       what: 'Revisión de 12 estudios sobre crecimiento del glúteo mayor; cuatro comparan profundidades de sentadilla.'
+    },
+    larsen2025: {
+      short: 'Larsen et al. 2025',
+      cite: 'Larsen S. et al. (2025). The effects of hip flexion angle on quadriceps femoris muscle hypertrophy in the leg extension exercise. J Sports Sci.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/39699974/',
+      what: '22 hombres sin experiencia, 10 semanas; una pierna con la cadera a 40° y la otra a 90°. Grosor por ultrasonido.'
+    },
+    maeo2021: {
+      short: 'Maeo et al. 2021',
+      cite: 'Maeo S. et al. (2021). Greater hamstrings muscle hypertrophy but similar damage protection after training at long versus short muscle lengths. Med Sci Sports Exerc 53(4).',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/33009197/',
+      what: '20 adultos, 12 semanas; una pierna con curl sentado y la otra tumbado. Volumen por resonancia.'
     },
     clark2019: {
       short: 'Clark et al. 2019',
@@ -391,6 +406,98 @@
     ].concat(hack.findings.slice(1)),
     caveat: 'Todos los estudios de profundidad usan sentadilla libre con barra. Aplicarlos a la hack es una extrapolación.'
   });
+
+  const volume = hack.findings[hack.findings.length - 1];
+  const kneeView = { target: [0, 0.80, 0.02], fitH: 0.88, fitW: 0.98, floorZ: 0, shadow: 1.5, noFade: true, contact: [0.9, Math.PI / 2],
+    narrow: { target: [0, 0.80, 0.22], fitH: 0.85, fitW: 0.66 } };
+
+  exercises['extension-rodilla'] = {
+    name: 'Extensión de rodilla',
+    variant: 'Máquina',
+    grip: 'Sentado y algo reclinado, rodillo sobre los tobillos, manos en las asas',
+    actions: [['Rodilla', 'Extensión'], ['Cadera', 'Fija, a unos 70° de flexión']],
+    tempo: { con: 1.3, hold: 0.5, ecc: 2.2, stretch: 0.5 },
+    tempoWords: ['subida', 'pausa arriba', 'bajada'],
+    phases: {
+      con: ['Concéntrica', 'estiras las rodillas'], hold: ['Pausa', 'máxima contracción'],
+      ecc: ['Excéntrica', 'bajas frenando'], stretch: ['Estiramiento', 'rodillas bien flexionadas']
+    },
+    segs: ['Sube', 'Pausa', 'Baja', 'Estira'],
+    hud: [['Rodilla', 'knee'], ['Cadera', 'hip'], ['Torso', 'lean']],
+    aria: 'Figura 3D haciendo la extensión de rodilla en máquina. Arrastra para girarla.',
+    machine: 'knee', defaultMuscle: 'rectFem',
+    view: vary(kneeView, { yaw: 0.95, pitch: 0.3 }),
+    kin: { type: 'knee', lean: 25, hipY: 0.74, thighUp: 5, kneeStart: 105, kneeEnd: 4, gripHalf: 0.27, handles: [0, 0.75, 0.02], armPole: [0.5, 0, -1] },
+    muscles: {
+      rectFem: { tier: 3, profile: 'pull', does: 'Extiende la rodilla. Con la cadera fija puede acortarse sin perder tensión por el otro extremo, al contrario que en la sentadilla.', note: 'Creció más con la cadera a 40° que a 90°, es decir, con el torso más reclinado (Larsen 2025). Con la sentadilla no creció (Kubo 2019).', src: ['larsen2025', 'kubo2019'] },
+      vastLat: { tier: 3, profile: 'pull', does: 'Extiende la rodilla. No cruza la cadera, así que inclinar el torso no lo cambia.', note: 'Creció igual con la cadera a 40° que a 90° (Larsen 2025).', src: ['larsen2025'] },
+      vastMed: { tier: 3, profile: 'pull', does: 'Extiende la rodilla y ayuda a centrar la rótula.', note: 'No se midió en el estudio de Larsen.' },
+      abs: { tier: 1, profile: 'const', does: 'Ayuda a mantener la pelvis pegada al asiento.', note: '' }
+    },
+    cues: [
+      'Alinea la rodilla con el eje de giro de la máquina.',
+      'Reclina el respaldo si la máquina lo permite: favorece al recto femoral.',
+      'Estira hasta casi bloquear, sin despegar la cadera del asiento.',
+      'Baja frenando hasta flexionar bien las rodillas.'
+    ],
+    findings: [
+      {
+        title: 'Reclinarte hace crecer más el recto femoral',
+        body: 'Con la cadera a 40° de flexión, el recto femoral creció más que con la cadera a 90°. El vasto lateral creció igual en las dos. Eran hombres sin experiencia, así que falta saber si ocurre lo mismo en entrenados. La figura está a medio camino, a unos 70°.',
+        level: 'limitada', src: ['larsen2025']
+      },
+      {
+        title: 'Cubre lo que la sentadilla deja corto',
+        body: 'Tras 10 semanas de sentadilla crecieron los extensores de la rodilla, pero no el recto femoral. La extensión lo trabaja con la cadera quieta, por eso se complementan. Ese estudio no comparó los dos ejercicios.',
+        level: 'hipotesis', src: ['kubo2019']
+      }, volume
+    ],
+    caveat: 'El vasto intermedio también extiende la rodilla, pero queda oculto bajo el recto femoral y no se dibuja.'
+  };
+
+  exercises['curl-femoral-sentado'] = {
+    name: 'Curl femoral sentado',
+    variant: 'Máquina',
+    grip: 'Sentado con la espalda apoyada, almohadilla sobre los muslos y rodillo detrás de los tobillos',
+    actions: [['Rodilla', 'Flexión'], ['Cadera', 'Fija, a unos 85° de flexión']],
+    tempo: { con: 1.3, hold: 0.5, ecc: 2.2, stretch: 0.5 },
+    tempoWords: ['flexión', 'pausa', 'vuelta'],
+    phases: {
+      con: ['Concéntrica', 'flexionas las rodillas'], hold: ['Pausa', 'máxima contracción'],
+      ecc: ['Excéntrica', 'vuelves frenando'], stretch: ['Estiramiento', 'piernas casi estiradas']
+    },
+    segs: ['Flexiona', 'Pausa', 'Vuelve', 'Estira'],
+    hud: [['Rodilla', 'knee'], ['Cadera', 'hip'], ['Torso', 'lean']],
+    aria: 'Figura 3D haciendo el curl femoral sentado en máquina. El asiento es translúcido para ver los isquiotibiales. Arrastra para girarla.',
+    machine: 'knee', defaultMuscle: 'bicFem',
+    view: vary(kneeView, { yaw: 1.2, pitch: -0.16 }),
+    kin: { type: 'knee', curl: true, lean: 10, hipY: 0.78, thighUp: 5, kneeStart: 8, kneeEnd: 112, gripHalf: 0.27, handles: [0, 0.80, 0.08], armPole: [0.5, 0, -1] },
+    muscles: {
+      bicFem: { tier: 3, profile: 'pull', does: 'Flexiona la rodilla. Su cabeza larga cruza la cadera, y estar sentado la mantiene estirada.', note: 'La cabeza corta no cruza la cadera: es la única parte que no ganó más sentado que tumbado (Maeo 2021).', src: ['maeo2021'] },
+      semiten: { tier: 3, profile: 'pull', does: 'Flexiona la rodilla y la gira hacia dentro.', note: 'Cruza la cadera y la rodilla, así que se beneficia de trabajar sentado (Maeo 2021).', src: ['maeo2021'] },
+      semimem: { tier: 3, profile: 'pull', does: 'Flexiona la rodilla junto al semitendinoso, que lo cubre en parte.', note: 'Cruza la cadera y la rodilla, así que se beneficia de trabajar sentado (Maeo 2021).', src: ['maeo2021'] },
+      gastroc: { tier: 2, profile: 'pull', does: 'También cruza la rodilla por detrás y ayuda a flexionarla.', note: 'Papel asignado por su acción articular; no viene de los estudios citados.' }
+    },
+    cues: [
+      'Alinea la rodilla con el eje de giro y ajusta firme la almohadilla de los muslos.',
+      'Empieza con las piernas casi estiradas: ahí el isquiotibial está más largo.',
+      'Lleva los talones hacia abajo y atrás sin que la cadera se levante.',
+      'Vuelve frenando hasta casi estirar.'
+    ],
+    findings: [
+      {
+        title: 'Sentado crecen más que tumbado',
+        body: 'En 12 semanas, los isquiotibiales aumentaron un 14% con el curl sentado y un 9% con el tumbado, comparando una pierna con la otra. Sentado, la cadera flexionada los mantiene más estirados.',
+        level: 'limitada', src: ['maeo2021']
+      },
+      {
+        title: 'La sentadilla no los sustituye',
+        body: 'Diez semanas de sentadilla, completa o media, no aumentaron los isquiotibiales. Si tu día de pierna es sobre todo hack, necesitan su propio ejercicio.',
+        level: 'limitada', src: ['kubo2019']
+      }, volume
+    ],
+    caveat: 'Maeo 2021 comparó dos curl, no el curl con el peso muerto rumano. El asiento se dibuja translúcido para que se vean los músculos.'
+  };
 
   const levels = {
     solida: 'Evidencia sólida',

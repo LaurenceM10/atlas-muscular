@@ -85,7 +85,15 @@ function squat(ex, prep) {
   }
   console.log('  top: knee flexion ' + top.angles.knee.toFixed(0) + '°, hip flexion ' + top.angles.hip.toFixed(0) + '°; bottom: knee ' + bot.angles.knee.toFixed(0) + '°, hip ' + bot.angles.hip.toFixed(0) + '°; rail travel ' + prep.travel.toFixed(3) + ' m');
   if (top.angles.knee > 25) bad('legs not nearly straight at the top');
-  if (bot.angles.knee < 100 || bot.angles.knee > 135) bad('bottom knee flexion out of the 100–135° range');
+  const [lo, hi] = ex.kin.deep ? [132, 148] : [100, 130];
+  if (bot.angles.knee < lo || bot.angles.knee > hi) bad('bottom knee flexion out of the ' + lo + '–' + hi + '° range');
+  const L = bot.legs[1], seat = K.toWorld(bot.fr, [BODY.hipHalf, -0.09, -0.06]);
+  if (ex.kin.deep && L.K[1] - L.H[1] < 0.28) bad('hips not clearly below the knees');
+  if (seat[1] < 0.12) bad('hips too close to the floor');
+  const shin = v.norm(v.sub(L.K, L.A)), sole = Math.atan2(ex.kin.footDir[1], ex.kin.footDir[2]) + 26.6 * Math.PI / 180;
+  const dorsi = v.deg(Math.atan2(shin[2], shin[1]) + sole);
+  console.log('  ankle dorsiflexion at the bottom ' + dorsi.toFixed(0) + '°');
+  if (dorsi > 42) bad('ankle bends too far');
   if (bot.angles.hip < 60) bad('hips barely flex at the bottom');
 }
 

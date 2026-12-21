@@ -214,9 +214,9 @@
   if (!window.THREE) { stage.classList.add('nogl'); return; }
   const THREE = window.THREE;
   let renderer;
-  try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true }); }
+  try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' }); }
   catch (err) { stage.classList.add('nogl'); return; }
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));   // 1.5 looks close to 2 and draws 44% fewer pixels
   renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.setClearColor(0x000000, 0);
 
@@ -228,10 +228,11 @@
   scene.add(new THREE.HemisphereLight(0xffffff, 0x7d8690, 0.22));
   const key = new THREE.DirectionalLight(0xffffff, 0.42); key.position.set(-1.4, 1.8, 1.2); camera.add(key);
   /* Fixed overhead light, like a gym's: this is the one that casts shadows. */
-  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = true; renderer.shadowMap.autoUpdate = false;   // redrawn only when the pose changes
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const sun = new THREE.DirectionalLight(0xfff5e8, 0.62); sun.position.set(-0.9, 5.0, 0.7);
   sun.target.position.set(0, 0.8, 0.25); scene.add(sun); scene.add(sun.target);
-  sun.castShadow = true; sun.shadow.mapSize.set(window.innerWidth < 700 ? 1024 : 2048, window.innerWidth < 700 ? 1024 : 2048);
+  sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024);
   (function (sc) { sc.left = -1.5; sc.right = 1.5; sc.top = 1.7; sc.bottom = -1.7; sc.near = 0.5; sc.far = 9; })(sun.shadow.camera);
   sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.02; sun.shadow.radius = 3;
   scene.add(key.target); key.target.position.copy(TARGET);
@@ -1036,7 +1037,6 @@
     this.mesh.geometry.setAttribute('fib', new THREE.BufferAttribute(fb, 3));
   };
   Overlay.prototype.update = function () {
-    if (!this.mesh.visible && this.done) return;
     const R = this.rest, P = this.pos, SI2 = this.si, SW2 = this.sw;
     for (let j = 0; j < this.n; j++) {
       const x = R[j * 3], y = R[j * 3 + 1], z = R[j * 3 + 2]; let px = 0, py = 0, pz = 0;
@@ -1050,7 +1050,6 @@
     const g = this.mesh.geometry; g.attributes.position.needsUpdate = true; g.computeVertexNormals(); g.boundingSphere = null;
     const a = this.anchorI, nr = g.attributes.normal.array;
     this.anchor = [P[a * 3], P[a * 3 + 1], P[a * 3 + 2]]; this.normal = [nr[a * 3], nr[a * 3 + 1], nr[a * 3 + 2]];
-    this.done = true;
   };
   const LEG_MUSCLES = [
     /* Quadriceps. Rectus femoris: spindle down the front, bipennate, ends in the quadriceps tendon above the kneecap.
@@ -1245,8 +1244,11 @@
     });
     poseBody(ctx, m4);
     if (p.legs) poseLegsLive(p.legs);
-    for (let i = 0; i < allObjs.length; i++) allObjs[i].update(ctx[allObjs[i].side]);
+    /* Only the muscles of this exercise are rebuilt; the rest are hidden. */
+    for (let i = 0; i < allObjs.length; i++) { const o = allObjs[i]; if (inUse(o.key)) o.update(ctx[o.side]); }
+    renderer.shadowMap.needsUpdate = true;
   }
+  const inUse = (key) => !!EX.muscles[key] || (key === '_quadTendon' && !!EX.muscles.rectFem);
 
   /* ---------- colours ---------- */
   const tmpC = new THREE.Color();
@@ -1346,6 +1348,9 @@
         lb.ly = y; y += gap;
         if (!lb.w) lb.w = lb.b.offsetWidth || 90;
         const lx = side === 'L' ? pad : W - pad - lb.w;
+        const sig = side + Math.round(lx) + ',' + Math.round(lb.ly) + ',' + Math.round(lb.sx) + ',' + Math.round(lb.sy);
+        if (sig === lb.sig) return;
+        lb.sig = sig;
         lb.b.style.transform = 'translate(' + lx + 'px,' + lb.ly + 'px)';
         const ex = side === 'L' ? lx + lb.w + 3 : lx - 3;
         lb.ln.setAttribute('x1', ex); lb.ln.setAttribute('y1', lb.ly + 10);
@@ -1403,32 +1408,51 @@
   /* ---------- loop ---------- */
   const HUD_DEFAULT = [['Hombro', 'shoulder'], ['Codo', 'elbow'], ['Torso', 'lean']];
   const hudPhase = $('#hud-phase'), hudSub = $('#hud-sub'), hudSh = $('#hud-sh'), hudEl = $('#hud-el'), hudLean = $('#hud-lean');
-  let lastPhase = '', lastT = performance.now();
+  let lastPhase = '', lastT = performance.now(), lastDraw = 0, poseSig = '', viewSig = '', awake = false, onScreen = true, drawn = 0;
+  const setText = (e, t) => { if (e.textContent !== t) e.textContent = t; };
+  /* Drawing is the expensive part, so it happens only when the picture changes: at most 30 times a second while the
+     exercise plays, up to 60 while the camera moves, and never while paused and still, scrolled away or in a hidden tab. */
+  const PLAY_MS = 1000 / 30, CAM_MS = 1000 / 60;
+  function kick() { if (!awake && onScreen) { awake = true; lastT = performance.now(); requestAnimationFrame(frameTick); } }
   function frameTick(now) {
-    const dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
+    if (!onScreen) { awake = false; return; }
+    const camMoving = !!drag || pinch0 > 0 || Math.abs(state.yawTo - state.yaw) > 0.001 || Math.abs(state.pitchTo - state.pitch) > 0.001;
+    if (now - lastDraw < (camMoving ? CAM_MS : PLAY_MS) - 3) { requestAnimationFrame(frameTick); return; }
+    lastDraw = now;
+    const dt = Math.max(0, Math.min(0.1, (now - lastT) / 1000)); lastT = now;
     if (state.playing) { state.t = (state.t + dt * state.speed / T_TOTAL) % 1; scrub.value = Math.round(state.t * 1000); }
     if (W !== Math.round(stage.clientWidth) || H !== Math.round(stage.clientHeight)) resize();
 
-    if (state.contact) { renderContact(); requestAnimationFrame(frameTick); return; }
+    if (state.contact) { renderContact(); awake = false; return; }
 
-    const tl = K.timeline(state.t, TEMPO), p = K.pose(tl.s, prep);
-    const k = state.playing ? 1 - Math.exp(-dt / 0.12) : 1;
-    Object.keys(live).forEach((key) => {
-      const target = EX.muscles[key] ? intensity(EX.muscles[key].profile, tl) : 0;
-      live[key] += (target - live[key]) * k;
-      if (rows[key]) rows[key].fill.style.transform = 'scaleX(' + live[key].toFixed(3) + ')';
+    const tl = K.timeline(state.t, TEMPO), k = state.playing ? 1 - Math.exp(-dt / 0.12) : 1;
+    let glow = '';
+    Object.keys(EX.muscles).forEach((key) => {
+      live[key] += (intensity(EX.muscles[key].profile, tl) - live[key]) * k;
+      const f = live[key].toFixed(2); glow += f;
+      if (rows[key] && rows[key].shown !== f) { rows[key].shown = f; rows[key].fill.style.transform = 'scaleX(' + f + ')'; }
     });
     if (tl.phase !== lastPhase) { lastPhase = tl.phase; hudPhase.textContent = EX.phases[tl.phase][0]; hudSub.textContent = EX.phases[tl.phase][1]; stage.dataset.phase = tl.phase; }
-    const hud = EX.hud || HUD_DEFAULT;
-    hudSh.textContent = Math.round(p.angles[hud[0][1]]) + '°'; hudEl.textContent = Math.round(p.angles[hud[1][1]]) + '°'; hudLean.textContent = Math.round(p.angles[hud[2][1]]) + '°';
 
-    state.yaw += (state.yawTo - state.yaw) * Math.min(1, dt * 7);
-    state.pitch += (state.pitchTo - state.pitch) * Math.min(1, dt * 7);
-    applyPose(p); paint();
-    renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H);
-    setCamera(state.yaw, state.pitch, W / H, state.zoom);
-    renderer.render(scene, camera);
-    layoutLabels();
+    const ease = Math.min(1, dt * 7);
+    state.yaw += (state.yawTo - state.yaw) * ease; state.pitch += (state.pitchTo - state.pitch) * ease;
+    if (Math.abs(state.yawTo - state.yaw) < 0.001) state.yaw = state.yawTo;
+    if (Math.abs(state.pitchTo - state.pitch) < 0.001) state.pitch = state.pitchTo;
+
+    const ps = exKey + tl.s.toFixed(4), vs = [glow, state.yaw, state.pitch, state.zoom, state.selected, state.hover, state.labels, state.deep, W, H].join();
+    if (ps !== poseSig || vs !== viewSig) {
+      if (ps !== poseSig) {
+        const p = K.pose(tl.s, prep), hud = EX.hud || HUD_DEFAULT;
+        applyPose(p);
+        [hudSh, hudEl, hudLean].forEach((e, i) => setText(e, Math.round(p.angles[hud[i][1]]) + '°'));
+      }
+      poseSig = ps; viewSig = vs; drawn++;
+      paint();
+      renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H);
+      setCamera(state.yaw, state.pitch, W / H, state.zoom);
+      renderer.render(scene, camera);
+      layoutLabels();
+    } else if (!state.playing && !camMoving) { awake = false; return; }   // nothing left to draw: sleep until something happens
     requestAnimationFrame(frameTick);
   }
 
@@ -1450,14 +1474,14 @@
   /* The face receives no shadows: with overhead light the nose and brows smudge it. */
   scene.traverse((o) => { if (o.isMesh) { o.castShadow = !o.userData.noCast; o.receiveShadow = !o.userData.noSelfShadow; } });
   floor.castShadow = false;
+  allObjs.forEach((o) => { o.mesh.castShadow = false; });   // they hug the body, which already casts the shadow
 
   stageExercise = function () {
     Object.keys(machines).forEach((k) => { machines[k].group.visible = k === exKey; });
     if (EX.kin.legs) poseLegs(EX.kin.legs);
-    applyView(EX.view); buildLabels(); lastPhase = '';
+    applyView(EX.view); buildLabels(); lastPhase = ''; poseSig = ''; scrub.value = Math.round(state.t * 1000);
     const hud = EX.hud || HUD_DEFAULT; ['#hud-l1', '#hud-l2', '#hud-l3'].forEach((q, i) => { $(q).textContent = hud[i][0]; });
     if (EX.view.yaw != null) { state.yaw = state.yawTo = EX.view.yaw; state.pitch = state.pitchTo = EX.view.pitch || 0.12; }
-    allObjs.forEach((o) => { o.done = false; });
     canvas.setAttribute('aria-label', EX.aria);
   };
   stageExercise();
@@ -1467,8 +1491,14 @@
     if (D.exercises[k]) setExercise(k);
   });
   resize();
-  requestAnimationFrame(frameTick);
-  window.__atlas = { state, K, select, setExercise, objs: allObjs, bench: (n) => {
+  ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'click', 'input', 'keydown'].forEach((ev) => document.addEventListener(ev, kick, { passive: true }));
+  ['hashchange', 'resize', 'focus'].forEach((ev) => window.addEventListener(ev, kick));
+  document.addEventListener('visibilitychange', kick);
+  canvas.addEventListener('pointerleave', kick);
+  if (window.IntersectionObserver) new IntersectionObserver((en) => { onScreen = en[en.length - 1].isIntersecting; kick(); }).observe(stage);
+  if (window.ResizeObserver) new ResizeObserver(kick).observe(stage);
+  kick();
+  window.__atlas = { state, K, select, setExercise, kick, drawn: () => drawn, objs: allObjs, bench: (n) => {
     const t0 = performance.now();
     for (let i = 0; i < n; i++) { applyPose(K.pose(i / n, prep)); paint(); renderer.render(scene, camera); layoutLabels(); }
     return (performance.now() - t0) / n;

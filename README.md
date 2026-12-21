@@ -8,7 +8,8 @@ Exercises so far:
 
 - Lat pulldown, wide grip (`#jalon-abierto`)
 - Seated cable row, wide grip (`#remo-abierto`)
-- Hack squat, machine (`#sentadilla-hack`)
+- Hack squat to parallel (`#sentadilla-hack`)
+- Deep hack squat (`#sentadilla-hack-profunda`)
 
 ## How it works
 
@@ -17,6 +18,10 @@ Exercises so far:
 - Leg and glute muscles are patches of the body's own skin, pushed out a few millimetres and moved with the same bone weights, so they fit the body in any pose.
 - The body is a skinned human mesh derived from MakeHuman.
 - The effort bars inside each rep are a model based on joint actions, not measured EMG. Evidence is labelled: *sólida* (reviews or meta-analyses), *moderada* (two or more agreeing studies), *limitada* (a single study), *hipótesis* (not measured in that exercise).
+
+## Performance
+
+The page draws only when the picture changes: at most 30 frames a second while an exercise plays, up to 60 while the camera moves, and none while paused, scrolled out of view or in a hidden tab. Only the active exercise's muscles are rebuilt.
 
 ## Stack
 

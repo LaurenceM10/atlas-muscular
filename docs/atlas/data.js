@@ -83,7 +83,19 @@
       short: 'Kubo et al. 2019',
       cite: 'Kubo K., Ikebukuro T., Yata H. (2019). Effects of squat training with different depths on lower limb muscle volumes. Eur J Appl Physiol 119(9).',
       url: 'https://pubmed.ncbi.nlm.nih.gov/31230110/',
-      what: '17 hombres, 10 semanas de sentadilla completa o media, volumen muscular medido por resonancia.'
+      what: '17 hombres, 10 semanas de sentadilla completa (140° de rodilla) o media (90°), volumen muscular medido por resonancia.'
+    },
+    bloomquist2013: {
+      short: 'Bloomquist et al. 2013',
+      cite: 'Bloomquist K., Langberg H., Karlsen S., Madsgaard S., Boesen M., Raastad T. (2013). Effect of range of motion in heavy load squatting on muscle and tendon adaptations. Eur J Appl Physiol 113(8):2133–2142.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/23604798/',
+      what: '17 hombres, 12 semanas de sentadilla de 0 a 120° o de 0 a 60° de flexión de rodilla.'
+    },
+    krause2025: {
+      short: 'Krause Neto et al. 2025',
+      cite: 'Krause Neto W., Krause T.L.V., Gama E.F. (2025). The impact of resistance training on gluteus maximus hypertrophy: a systematic review and meta-analysis. Front Physiol 16:1542334.',
+      url: 'https://www.frontiersin.org/journals/physiology/articles/10.3389/fphys.2025.1542334/full',
+      what: 'Revisión de 12 estudios sobre crecimiento del glúteo mayor; cuatro comparan profundidades de sentadilla.'
     },
     clark2019: {
       short: 'Clark et al. 2019',
@@ -275,7 +287,7 @@
     },
     'sentadilla-hack': {
       name: 'Sentadilla hack',
-      variant: 'Máquina',
+      variant: 'Paralela',
       grip: 'Espalda apoyada en el respaldo, pies a la anchura de las caderas en el centro de la plataforma',
       actions: [
         ['Rodilla', 'Flexión al bajar, extensión al subir'],
@@ -291,7 +303,7 @@
       },
       segs: ['Baja', 'Pausa', 'Sube', 'Arriba'],
       hud: [['Rodilla', 'knee'], ['Cadera', 'hip'], ['Torso', 'lean']],
-      aria: 'Figura 3D haciendo la sentadilla hack en máquina. Arrastra para girarla.',
+      aria: 'Figura 3D haciendo la sentadilla hack en máquina hasta la paralela. Arrastra para girarla.',
       machine: 'hack', defaultMuscle: 'vastLat',
       view: { target: [0, 0.78, 0.2], fitH: 0.98, fitW: 0.95, floorZ: 0.25, shadow: 1.7, noFade: true, yaw: 1.05, pitch: 0.12, contact: [0.9, Math.PI / 2],
         narrow: { target: [0, 0.78, 0.2], fitH: 0.95, fitW: 0.72 } },
@@ -315,7 +327,7 @@
       },
       cues: [
         'Espalda y cadera pegadas al respaldo durante todo el recorrido.',
-        'Baja frenando hasta que los muslos queden paralelos a la plataforma o un poco más.',
+        'Baja frenando hasta que los muslos queden paralelos a la plataforma.',
         'Rodillas en la misma dirección que las puntas de los pies.',
         'Empuja con todo el pie y para justo antes de bloquear las rodillas.'
       ],
@@ -339,6 +351,46 @@
       caveat: 'No encontré estudios de EMG que comparen la hack con otras sentadillas en cuádriceps y glúteo. Los papeles de cada músculo vienen de su acción articular y de estudios con sentadilla libre.'
     }
   };
+
+  /* Deep hack squat: same machine and muscles as the parallel one; the sled travels further, to about 140° of knee flexion. */
+  const hack = exercises['sentadilla-hack'], hm = hack.muscles;
+  const vary = (m, over) => Object.assign({}, m, over);
+  exercises['sentadilla-hack-profunda'] = Object.assign({}, hack, {
+    variant: 'Profunda',
+    grip: 'Espalda apoyada en el respaldo, pies a la anchura de las caderas; la cadera baja por debajo de las rodillas',
+    tempo: { con: 2.6, hold: 0.4, ecc: 1.6, stretch: 0.6 },
+    phases: {
+      con: ['Excéntrica', 'bajas frenando'], hold: ['Pausa', 'abajo del todo, sin rebotar'],
+      ecc: ['Concéntrica', 'empujas la plataforma'], stretch: ['Arriba', 'piernas casi estiradas']
+    },
+    aria: 'Figura 3D haciendo la sentadilla hack profunda en máquina. Arrastra para girarla.',
+    kin: Object.assign({}, hack.kin, { kneeBottom: 40, deep: true }),
+    muscles: Object.assign({}, hm, {
+      vastLat: vary(hm.vastLat, { does: 'Extiende la rodilla desde una posición más estirada que en la paralela.', note: 'Bajar a 120° de rodilla dio más crecimiento que quedarse en 60° (Bloomquist 2013), pero pasar de 90° a 140° ya no sumó en los extensores de la rodilla (Kubo 2019).', src: ['bloomquist2013', 'kubo2019'] }),
+      gluteMax: vary(hm.gluteMax, { does: 'Extiende la cadera desde una flexión mayor que en la paralela.', note: 'Creció más bajando a 140° que a 90° (Kubo 2019). Una revisión concluye que llegar a la paralela ya puede bastar (Krause Neto 2025). Ambos con sentadilla libre.', src: ['kubo2019', 'krause2025'] }),
+      adductor: vary(hm.adductor, { note: 'Creció más bajando a 140° que a 90° (Kubo 2019, sentadilla libre).' }),
+      soleus: vary(hm.soleus, { does: 'Controla el tobillo, que aquí necesita bastante flexión dorsal.' })
+    }),
+    cues: [
+      'Baja hasta donde puedas sin que la pelvis se despegue del respaldo. Ese es tu límite.',
+      'Talones siempre apoyados. Si se levantan, sube un poco los pies en la plataforma.',
+      'Frena abajo: no rebotes contra las pantorrillas.',
+      'Usa menos peso que en la paralela y para justo antes de bloquear las rodillas.'
+    ],
+    findings: [
+      {
+        title: 'Lo que ganas frente a la paralela: quizá glúteo y aductores',
+        body: 'Bajar a 140° de rodilla hizo crecer más el glúteo mayor y los aductores que bajar a 90°. Una revisión de 2025 matiza que, para el glúteo, llegar a la paralela puede ser suficiente. Ningún estudio compara una hack profunda con una paralela.',
+        level: 'limitada', src: ['kubo2019', 'krause2025']
+      },
+      {
+        title: 'Para el cuádriceps, bajar poco sí es peor; bajar más que la media no sumó',
+        body: 'La sentadilla hasta 120° hizo crecer más la cara anterior del muslo que la de 60°. En otro estudio, la de 140° y la de 90° dieron el mismo crecimiento de los extensores de la rodilla. Son dos estudios de 17 hombres cada uno.',
+        level: 'limitada', src: ['bloomquist2013', 'kubo2019']
+      }
+    ].concat(hack.findings.slice(1)),
+    caveat: 'Todos los estudios de profundidad usan sentadilla libre con barra. Aplicarlos a la hack es una extrapolación.'
+  });
 
   const levels = {
     solida: 'Evidencia sólida',

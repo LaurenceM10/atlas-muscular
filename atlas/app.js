@@ -60,8 +60,11 @@
 
   function renderNav() {
     const nav = $('#exnav'); nav.textContent = '';
+    let area = '';
     Object.keys(D.exercises).forEach((k) => {
-      const x = D.exercises[k], b = el('button', 'ex', x.name + ' · ' + x.variant.toLowerCase()); b.type = 'button'; b.dataset.key = k;
+      const x = D.exercises[k];
+      if (x.area !== area) { area = x.area; nav.appendChild(el('span', 'area', area)); }
+      const b = el('button', 'ex', x.name + ' · ' + x.variant.toLowerCase()); b.type = 'button'; b.dataset.key = k;
       b.addEventListener('click', () => setExercise(k));
       nav.appendChild(b);
     });
@@ -276,6 +279,7 @@
   const cableMat = new THREE.MeshStandardMaterial({ color: col(0x2C343C), roughness: 0.6, metalness: 0.3 });
   const plateMat = new THREE.MeshStandardMaterial({ color: col(0x4B5661), roughness: 0.6, metalness: 0.3, transparent: true });
   const rodMat = new THREE.MeshStandardMaterial({ color: col(0xC9D1D9), roughness: 0.2, metalness: 0.95, envMapIntensity: 1.25, transparent: true });
+  const ghosts = [];
   const fadeMats = [frameMat, padMat, plateMat, rodMat];
 
   let PARENT = scene;   // where the pieces made by limb, ball, box and loft are attached
@@ -383,7 +387,7 @@
   }
 
   /* ---------- body: skinned human mesh (derived from MakeHuman, CC0) ---------- */
-  const AB = window.ATLAS_BODY, MJ = AB.meta.joints, SEGS = AB.meta.segs, SI = {};
+  const AB = window.ATLAS_BODY, MJ = AB.meta.joints, SEGS = AB.meta.segs.concat(['toeL', 'toeR']), SI = {};   // the toes get their own bones, so they can stay flat while the heel lifts
   SEGS.forEach((n, i) => { SI[n] = i; });
   const unb64 = (str, T) => { const bin = atob(str), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return new T(u8.buffer); };
   const bones = SEGS.map(() => { const b = new THREE.Bone(); b.matrixAutoUpdate = false; return b; });
@@ -407,9 +411,18 @@
     const si8 = unb64(AB.skinIndex, Uint8Array), sw8 = unb64(AB.skinWeight, Uint8Array);
     const si = new Uint16Array(si8.length), sw = new Float32Array(sw8.length);
     for (let i = 0; i < si8.length; i++) { si[i] = si8[i]; sw[i] = sw8[i] / 255; }
+    const P0 = unb64(AB.pos, Float32Array);
+    for (let i = 0; i < AB.meta.counts.body; i++) {
+      const share = V.smooth((P0[i * 3 + 2] - BODY.ballZ + 0.014) / 0.028); if (!share) continue;
+      for (let k = 0; k < 4; k++) {
+        const foot = si[i * 4 + k] === SI.footL ? 'L' : si[i * 4 + k] === SI.footR ? 'R' : '', w = sw[i * 4 + k]; if (!foot || !w) continue;
+        for (let q = 0; q < 4; q++) if (!sw[i * 4 + q]) { si[i * 4 + q] = SI['toe' + foot]; sw[i * 4 + q] = w * share; sw[i * 4 + k] = w * (1 - share); break; }
+        break;
+      }
+    }
     const iB = unb64(AB.idxBody, Uint16Array), iE = unb64(AB.idxEyes, Uint16Array), idx = new Uint16Array(iB.length + iE.length);
     idx.set(iB); idx.set(iE, iB.length);
-    g.setAttribute('position', new THREE.BufferAttribute(unb64(AB.pos, Float32Array), 3));
+    g.setAttribute('position', new THREE.BufferAttribute(P0, 3));
     g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
     g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
     g.setIndex(new THREE.BufferAttribute(idx, 1));
@@ -466,16 +479,19 @@
       setPivot(bones[SI['thigh' + L.s]].matrix, L.qT, L.hip, L.hipW);
       setPivot(bones[SI['shin' + L.s]].matrix, L.qS, L.knee, L.kneeW);
       setPivot(bones[SI['foot' + L.s]].matrix, L.qF, L.ankle, L.ankleW);
+      bones[SI['toe' + L.s]].matrix.copy(bones[SI['foot' + L.s]].matrix);
     });
     for (let i = 0; i < bones.length; i++) bones[i].matrixWorldNeedsUpdate = true;
   }
   /* Legs that move during the rep (squat): world hip, knee and ankle come from the kinematics. */
-  function poseLegsLive(legs) {
+  function poseLegsLive(legs, flat) {
     [1, -1].forEach((sd) => {
       const s = sd > 0 ? 'L' : 'R', L = legs[sd], hip = MJ['hip' + s], knee = MJ['knee' + s], ankle = MJ['ankle' + s], toe = MJ['toe' + s];
       _q.setFromUnitVectors(v3(V.norm(V.sub(knee, hip))), v3(V.norm(V.sub(L.K, L.H)))); setPivot(bones[SI['thigh' + s]].matrix, _q, hip, L.H);
       _q.setFromUnitVectors(v3(V.norm(V.sub(ankle, knee))), v3(V.norm(V.sub(L.A, L.K)))); setPivot(bones[SI['shin' + s]].matrix, _q, knee, L.K);
       _q.setFromUnitVectors(v3(V.norm(V.sub(toe, ankle))), v3(L.foot)); setPivot(bones[SI['foot' + s]].matrix, _q, ankle, L.A);
+      const tb = bones[SI['toe' + s]].matrix;
+      if (flat) { _q.set(0, 0, 0, 1); setPivot(tb, _q, [ankle[0], AB.meta.floor, BODY.ballZ], L.ball); } else tb.copy(bones[SI['foot' + s]].matrix);
     });
   }
   function poseBody(ctx, MF) {
@@ -727,6 +743,62 @@
       }
     };
   };
+  /* Materials that would hide the figure from some angles: [material, how see-through (0..1) for a camera yaw]. */
+  const ghost = (hex, hide) => { const m = new THREE.MeshStandardMaterial({ color: col(hex), roughness: 0.6, metalness: 0.2, envMapIntensity: 0.6, transparent: true }); ghosts.push([m, hide]); return m; };
+  /* Barbell: the plates turn see-through from the side, where they would cover the legs. */
+  BUILD.barbell = function () {
+    const g = new THREE.Group(); scene.add(g); PARENT = g;
+    const mat = ghost(0x2F3942, (yaw) => 0.8 * V.smooth((Math.abs(Math.sin(yaw)) - 0.86) / 0.11));
+    place(limb(0.0135, 0.0135, steelMat), [-0.62, 0, 0], [0.62, 0, 0]);
+    [-1, 1].forEach((sd) => {
+      place(limb(0.024, 0.024, steelMat), [sd * 0.62, 0, 0], [sd * 0.86, 0, 0]);
+      [[0.655, 0.205, 0.045], [0.70, 0.205, 0.04], [0.738, 0.15, 0.03]].forEach((q) => {
+        const pl = new THREE.Mesh(new THREE.CylinderGeometry(q[1], q[1], q[2], 40), mat); pl.rotation.z = Math.PI / 2; pl.position.set(sd * q[0], 0, 0); g.add(pl);
+      });
+    });
+    PARENT = scene;
+    return { group: g, update: (p) => { g.position.set(p.bar[0], p.bar[1], p.bar[2]); } };
+  };
+  /* Standing calf machine: a step under the balls of the feet, shoulder pads on a carriage that slides up two posts. */
+  BUILD.calf = function (ex) {
+    const kin = ex.kin, g = new THREE.Group(); scene.add(g); PARENT = g;
+    const CZ = 0.56, TOP = 1.98, local = CZ - kin.hipZ;
+    const step = roundedPad(0.62, 0.28, 0.03); step.material = padMat; step.scale.y = 0.5; step.position.set(0, kin.stepY - 0.027, 0.105);
+    box(0.58, kin.stepY - 0.04, 0.24, 0, (kin.stepY - 0.04) / 2, 0.105, frameMat);
+    box(0.07, 0.05, CZ + 0.5, 0, 0.025, CZ / 2 - 0.05, frameMat); box(0.62, 0.05, 0.07, 0, 0.025, CZ, frameMat); box(0.62, 0.05, 0.07, 0, 0.025, -0.28, frameMat);
+    [-1, 1].forEach((sd) => {
+      box(0.05, TOP, 0.05, sd * 0.19, TOP / 2, CZ, frameMat);
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, TOP - 0.1, 8), rodMat); rod.position.set(sd * 0.07, TOP / 2, CZ); g.add(rod);
+    });
+    box(0.43, 0.06, 0.06, 0, TOP, CZ, frameMat); pulleyAt(TOP - 0.09, CZ);
+    const st = makeStack(CZ), cable = limb(0.0045, 0.0045, cableMat);
+    const car = new THREE.Group(); car.matrixAutoUpdate = false; g.add(car); PARENT = car;
+    [-1, 1].forEach((sd) => {
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.2, 20), padMat); pad.rotation.x = Math.PI / 2; pad.position.set(sd * 0.135, 0.612, 0.02); car.add(pad);
+      place(limb(0.017, 0.017, frameMat), [sd * 0.135, 0.612, 0.1], [sd * 0.19, 0.612, local]);
+      box(0.075, 0.12, 0.075, sd * 0.19, 0.612, local, plateMat);
+      const h = kin.handles; place(limb(0.016, 0.016, padMat), [sd * (kin.gripHalf - 0.06), h[1], h[2]], [sd * (kin.gripHalf + 0.07), h[1], h[2]]);
+      place(limb(0.011, 0.011, rodMat), [sd * 0.145, 0.612, h[2]], [sd * (kin.gripHalf - 0.05), h[1], h[2]]);
+    });
+    box(0.34, 0.04, 0.04, 0, 0.612, local, frameMat);
+    PARENT = scene;
+    return {
+      group: g,
+      update: function (p, lift) {
+        const fr = p.fr; car.matrix.makeBasis(v3(fr.R), v3(fr.U), v3(fr.F)); car.matrix.setPosition(fr.o[0], fr.o[1], fr.o[2]); car.matrixWorldNeedsUpdate = true;
+        st.moving.position.y = lift; place(cable, [0, st.top + 0.03 + lift, CZ], [0, TOP - 0.09, CZ]);
+      }
+    };
+  };
+  /* A wall to lean on; it turns see-through when the camera goes behind it. */
+  BUILD.wall = function (ex) {
+    const g = new THREE.Group(); scene.add(g); PARENT = g;
+    const z = ex.kin.hipZ - 0.094, mat = ghost(0xAEB8C1, (yaw) => 0.88 * V.smooth((-Math.cos(yaw) - 0.02) / 0.2));
+    const w = box(1.5, 2.02, 0.05, 0, 1.01, z - 0.025, mat); w.userData.noCast = true;
+    box(1.5, 0.09, 0.012, 0, 0.045, z + 0.006, mat);
+    PARENT = scene;
+    return { group: g, update: () => {} };
+  };
   const machines = {};
   Object.keys(D.exercises).forEach((k) => { machines[k] = BUILD[D.exercises[k].machine](D.exercises[k]); machines[k].group.visible = k === exKey; });
 
@@ -814,6 +886,8 @@
     vastMed: { F: 11, tend: [0.0, 0.03, 0.9, 0.99], shape: 2 }, _quadTendon: { F: 6, tend: [0.0, 0.0, 0.0, 0.01], shape: 2 }, adductor: { F: 12, tend: [0.02, 0.1, 0.9, 0.99], shape: 2 },
     bicFem: { F: 10, tend: [0.0, 0.07, 0.76, 0.93], shape: 2 }, semiten: { F: 8, tend: [0.0, 0.06, 0.66, 0.84], shape: 2 }, semimem: { F: 8, tend: [0.0, 0.1, 0.84, 0.97], shape: 2 },
     hamstr: { F: 12, tend: [0.03, 0.1, 0.8, 0.95], shape: 2 }, gluteMax: { F: 22, tend: [0.02, 0.08, 0.86, 0.98], shape: 2 },
+    gasMed: { F: 10, tend: [0.03, 0.1, 0.84, 0.99], shape: 2 }, gasLat: { F: 9, tend: [0.03, 0.1, 0.84, 0.99], shape: 2 }, _achilles: { F: 6, tend: [0, 0, 0, 0.01], shape: 2 },
+    tibAnt: { F: 8, tend: [0.0, 0.05, 0.5, 0.68], shape: 2 }, extDig: { F: 6, tend: [0.0, 0.06, 0.55, 0.74], shape: 2 },
     gastroc: { F: 9, tend: [0.04, 0.12, 0.78, 0.95], shape: 2 }, soleus: { F: 8, tend: [0.03, 0.1, 0.7, 0.9], shape: 2 },
     teres: { F: 10, tend: [0.03, 0.12, 0.78, 0.93] }, deltP: { F: 30, tend: [0.03, 0.09, 0.84, 0.96] }, deltA: { F: 30, tend: [0.03, 0.09, 0.84, 0.96] }, deltM: { F: 30, tend: [0.03, 0.09, 0.84, 0.96] }, _scm: { F: 8, tend: [0.05, 0.2, 0.85, 0.97] },
     biceps: { F: 14, tend: [0.06, 0.20, 0.80, 0.93] }, triceps: { F: 16, tend: [0.04, 0.14, 0.70, 0.90] },
@@ -1048,7 +1122,7 @@
       });
     }
     this.rest = new Float32Array(n * 3); this.si = new Uint16Array(n * 4); this.sw = new Float32Array(n * 4); this.ac = new Float32Array(n * 2);
-    const ok = new Uint8Array(n), kpk = def.peak ? Math.log(0.5) / Math.log(def.peak) : 1;
+    const ok = new Uint8Array(n), skinN = new Float32Array(n * 3), kpk = def.peak ? Math.log(0.5) / Math.log(def.peak) : 1;
     for (let jv = 0; jv <= NV; jv++) for (let iu = 0; iu <= NU; iu++) {
       const j = jv * (NU + 1) + iu, ac = iu / NU, al = jv / NV, r = ray(ac, al), h = rayHit(r[0], r[1], cand);
       this.ac[j * 2] = ac; this.ac[j * 2 + 1] = al;
@@ -1067,7 +1141,7 @@
       const bel = Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(al, kpk))), 0.6);
       const tend = def.tendonThin ? Math.max(0.15, 1 - Math.max(0, al - def.tendonThin) / (1 - def.tendonThin)) : 1;
       const off = 0.0014 + def.thick * lens * bel * tend;
-      for (let k = 0; k < 3; k++) this.rest[j * 3 + k] = pos[k] + nn[k] * off;
+      for (let k = 0; k < 3; k++) { this.rest[j * 3 + k] = pos[k] + nn[k] * off; skinN[j * 3 + k] = nn[k]; }
     }
     const idx = [];
     for (let jv = 0; jv < NV; jv++) for (let iu = 0; iu < NU; iu++) {
@@ -1075,6 +1149,13 @@
       if (ok[a] && ok[c] && ok[b2]) idx.push(a, c, b2);
       if (ok[b2] && ok[c] && ok[d]) idx.push(b2, c, d);
     }
+    /* The grid is mirrored between sides, so on one of them the triangles face inward: turn them outward, like the skin. */
+    let out = 0; const at = (arr, i) => [arr[i * 3], arr[i * 3 + 1], arr[i * 3 + 2]];
+    for (let f = 0; f < idx.length; f += 3) {
+      const p = at(this.rest, idx[f]);
+      out += V.dot(V.cross(V.sub(at(this.rest, idx[f + 1]), p), V.sub(at(this.rest, idx[f + 2]), p)), at(skinN, idx[f]));
+    }
+    if (out < 0) for (let f = 0; f < idx.length; f += 3) { const q = idx[f + 1]; idx[f + 1] = idx[f + 2]; idx[f + 2] = q; }
     this.anchorI = Math.round((def.anchorV || 0.5) * NV) * (NU + 1) + Math.round(NU / 2);
     const g = new THREE.BufferGeometry();
     this.pos = new Float32Array(n * 3);
@@ -1117,7 +1198,7 @@
     { key: 'vastMed', a: 'hip', b: 'knee', rows: [[0.46, -36, -25], [0.62, -60, -21], [0.78, -76, -14], [0.9, -66, -10], [0.98, -34, -9]],
       thick: 0.018, peak: 0.74, penn: -0.9, flat: 0.55, anchorV: 0.7, nu: 14, nv: 30 },
     { key: '_quadTendon', a: 'hip', b: 'knee', rows: [[0.88, -9, 9], [0.94, -12, 12], [1.02, -10, 10]], thick: 0.004, nu: 8, nv: 10 },
-    { key: 'adductor', a: 'hip', b: 'knee', rows: [[0.02, -150, -96], [0.3, -156, -88], [0.64, -132, -92]], thick: 0.008, peak: 0.35, penn: 0.3, flat: 0.6 },
+    { key: 'adductor', a: 'hip', b: 'knee', rows: [[0.02, -150, -96], [0.3, -142, -86], [0.45, -128, -86], [0.64, -112, -90]], thick: 0.008, peak: 0.35, penn: 0.3, flat: 0.6 },
     /* Hamstrings one by one (leg curl). Biceps femoris runs to the outer knee, the other two to the inner knee; the hollow behind the knee opens between them. */
     { key: 'bicFem', a: 'hip', b: 'knee', rows: [[0.24, 168, 190], [0.42, 138, 183], [0.65, 118, 177], [0.84, 109, 156], [1.0, 108, 126]],
       thick: 0.015, peak: 0.45, penn: 0.45, flat: 0.55, tendonThin: 0.8, nu: 14, nv: 40 },
@@ -1128,7 +1209,19 @@
     { key: 'hamstr', a: 'hip', b: 'knee', rows: [[0.3, 140, 222], [0.55, 128, 236], [0.8, 140, 224], [0.93, 150, 212]], thick: 0.01, peak: 0.45, flat: 0.6 },
     { key: 'gluteMax', glute: true, width: (al) => 0.2 * (0.7 + 0.3 * Math.sin(Math.PI * al)), thick: 0.012, peak: 0.4, flat: 0.5, penn: 0.15, nu: 18, nv: 30 },
     { key: 'gastroc', a: 'knee', b: 'ankle', rows: [[0.0, 130, 230], [0.2, 104, 256], [0.42, 118, 242], [0.58, 150, 210]], thick: 0.013, peak: 0.35, bip: true, penn: 0.4, flat: 0.6 },
-    { key: 'soleus', a: 'knee', b: 'ankle', rows: [[0.36, 72, 108], [0.6, 66, 116], [0.84, 88, 112]], thick: 0.006, peak: 0.5, penn: 0.3 }
+    { key: 'soleus', a: 'knee', b: 'ankle', rows: [[0.36, 72, 108], [0.6, 66, 116], [0.84, 88, 112]], thick: 0.006, peak: 0.5, penn: 0.3 },
+    { key: 'soleus', a: 'knee', b: 'ankle', rows: [[0.34, 254, 284], [0.6, 236, 290], [0.84, 246, 270]], thick: 0.007, peak: 0.5, penn: -0.3 },
+    /* Calf raise: the two heads apart (the inner one is bigger and reaches lower), both running into the Achilles tendon. */
+    { key: '_achilles', a: 'knee', b: 'ankle', rows: [[0.44, 160, 200], [0.58, 162, 198], [0.8, 170, 190], [0.98, 171, 189]], thick: 0.004, nu: 8, nv: 22 },
+    { key: 'gasLat', a: 'knee', b: 'ankle', rows: [[0.0, 142, 172], [0.14, 112, 177], [0.3, 112, 178], [0.44, 136, 178], [0.53, 158, 179]],
+      thick: 0.015, peak: 0.42, penn: 0.35, flat: 0.5, nu: 14, nv: 34 },
+    { key: 'gasMed', a: 'knee', b: 'ankle', rows: [[0.0, 188, 220], [0.14, 183, 249], [0.32, 182, 251], [0.5, 181, 230], [0.58, 181, 204]],
+      thick: 0.018, peak: 0.45, penn: -0.35, flat: 0.5, nu: 14, nv: 36 },
+    /* Front of the shin: tibialis anterior beside the shinbone, its tendon crossing to the inner foot; toe extensors outside it. */
+    { key: 'tibAnt', a: 'knee', b: 'ankle', rows: [[0.04, 14, 38], [0.18, 7, 44], [0.38, 5, 40], [0.58, 0, 22], [0.75, -8, 6], [0.96, -24, -11]],
+      thick: 0.012, peak: 0.36, bip: true, penn: 0.5, flat: 0.5, tendonThin: 0.6, nu: 12, nv: 40 },
+    { key: 'extDig', a: 'knee', b: 'ankle', rows: [[0.07, 44, 60], [0.28, 47, 72], [0.5, 42, 64], [0.7, 24, 40], [0.95, 2, 15]],
+      thick: 0.008, peak: 0.42, penn: 0.35, flat: 0.55, tendonThin: 0.62, nu: 10, nv: 36 }
   ];
 
   const belly = (v, p) => 0.16 + 0.84 * Math.pow(Math.sin(Math.PI * v), p || 0.75);
@@ -1278,9 +1371,9 @@
     const u = V.norm(V.sub(r.E, r.S)), v = V.norm(V.sub(r.W, r.E));
     const f = V.norm(V.sub(v, V.mul(u, V.dot(v, u))));
     const lat = V.mul(V.cross(f, u), sd);
-    const xin = [-sd, 0, 0];
+    const xin = r.hx || [-sd, 0, 0];   // which way the thumb points: inward on a bar, forward when the arms just hang
     const thumb = V.norm(V.sub(xin, V.mul(v, V.dot(xin, v))));
-    const hy = V.norm(V.sub(v, V.mul(xin, V.dot(v, xin)))), hz = [0, -hy[2], hy[1]];
+    const hy = V.norm(V.sub(v, V.mul(xin, V.dot(v, xin)))), hz = V.mul(V.cross(xin, hy), -sd);
     const palm = V.norm(V.sub(hz, V.mul(v, V.dot(hz, v))));   // where the palm faces, perpendicular to the forearm
     const wrist = V.add(r.W, V.add(V.mul(hy, -0.068), V.mul(hz, -0.006)));
     return {
@@ -1306,19 +1399,20 @@
       a.hand.matrixWorldNeedsUpdate = true;
     });
     poseBody(ctx, m4);
-    if (p.legs) poseLegsLive(p.legs);
+    if (p.legs) poseLegsLive(p.legs, p.toesFlat);
     /* Only the muscles of this exercise are rebuilt; the rest are hidden. */
     for (let i = 0; i < allObjs.length; i++) { const o = allObjs[i]; if (inUse(o.key)) o.update(ctx[o.side]); }
     renderer.shadowMap.needsUpdate = true;
   }
-  const inUse = (key) => !!EX.muscles[key] || (key === '_quadTendon' && !!EX.muscles.rectFem);
+  const TENDON_OF = { _quadTendon: 'rectFem', _achilles: 'gasMed' };   // tendons shown along with a muscle
+  const inUse = (key) => !!EX.muscles[TENDON_OF[key] || key];
 
   /* ---------- colours ---------- */
   const tmpC = new THREE.Color();
   function paint() {
     for (let i = 0; i < allObjs.length; i++) {
       const o = allObjs[i], x = EX.muscles[o.key], mat = o.mesh.material;
-      if (o.key === '_quadTendon') { o.mesh.visible = !!EX.muscles.rectFem; mat.color.copy(TENDON); mat.emissive.setRGB(0, 0, 0); continue; }
+      if (TENDON_OF[o.key]) { o.mesh.visible = inUse(o.key); mat.color.copy(TENDON); mat.emissive.setRGB(0, 0, 0); continue; }
       if (!x) { o.mesh.visible = false; continue; }
       const tc = TIER[x.tier];
       if (tc) mat.color.copy(NEUTRAL).lerp(tc, 0.3 + 0.7 * live[o.key]); else mat.color.copy(NEUTRAL);
@@ -1345,6 +1439,7 @@
     /* The machine column sits in front of the figure: it fades when viewed from the front. */
     const op = VIEW.noFade ? 1 : 1 - 0.9 * V.smooth((Math.cos(yaw) - 0.1) / 0.5);
     for (let i = 0; i < fadeMats.length; i++) { fadeMats[i].opacity = op; fadeMats[i].depthWrite = op > 0.6; }
+    ghosts.forEach(([m, hide]) => { m.opacity = 1 - hide(yaw); m.depthWrite = m.opacity > 0.6; });
   }
   function resize() {
     const r = stage.getBoundingClientRect();
@@ -1387,7 +1482,7 @@
       if ((k === 'trapL' || k === 'trapM') && state.deep) show = false;
       if (show) {
         /* Label the side facing the camera; if both are visible, the preferred one. */
-        const pref = M[k][info.labelSide][0], other = M[k][-info.labelSide][0];
+        const sd = x.labelSide || info.labelSide, pref = M[k][sd][0], other = M[k][-sd][0];
         const fp = facing(pref), fo = facing(other);
         const obj = (fp >= 0.3 || fp >= fo) ? pref : other, a = obj.anchor;
         if (Math.max(fp, fo) < 0.22) show = false;

@@ -112,11 +112,43 @@ function knee(ex, prep) {
   if (k.curl ? !(b.angles.knee > a.angles.knee) : !(b.angles.knee < a.angles.knee)) bad('knee moves the wrong way');
 }
 
+function hinge(ex, prep) {
+  let zPrev = 9;
+  for (let i = 0; i <= 20; i++) {
+    const p = K.pose(i / 20, prep), L = p.legs[1];
+    if (Math.abs(v.len(v.sub(L.K, L.H)) - BODY.thigh) > 1e-4 || Math.abs(v.len(v.sub(L.A, L.K)) - BODY.shin) > 1e-4) bad('leg length at ' + i / 20);
+    if (p.fr.o[2] > zPrev + 1e-6) bad('hips not travelling back at ' + i / 20); zPrev = p.fr.o[2];
+    const gap = p.bar[2] - p.legFront; if (gap < 0.014 || gap > 0.05) bad('bar off the legs at ' + i / 20 + ' (' + gap.toFixed(3) + ')');
+    if (p.angles.elbow > 15) bad('arms bend at ' + i / 20);
+    if (Math.abs(p.sides[1].S[2] - p.bar[2]) > 0.2) bad('shoulders too far from over the bar at ' + i / 20);
+  }
+  const a = K.pose(0, prep), b = K.pose(1, prep);
+  console.log('  hip ' + a.angles.hip.toFixed(0) + '° → ' + b.angles.hip.toFixed(0) + '°, knee ' + a.angles.knee.toFixed(0) + '° → ' + b.angles.knee.toFixed(0) + '°, hips back ' + (a.fr.o[2] - b.fr.o[2]).toFixed(2) + ' m, bar ' + a.bar[1].toFixed(2) + ' → ' + b.bar[1].toFixed(2) + ' m, shoulder ahead of bar ' + (b.sides[1].S[2] - b.bar[2]).toFixed(2) + ' m');
+  if (b.angles.hip < 80 || b.angles.hip > 105) bad('hip flexion at the bottom out of range');
+  if (b.angles.knee > 35) bad('knees bend too much for a hinge');
+  if (b.bar[1] < 0.24) bad('plates hit the floor');
+}
+
+function ankle(ex, prep) {
+  const k = ex.kin, off = BODY.ankleZ - (k.pivot === 'ball' ? BODY.ballZ : BODY.heelZ);
+  for (let i = 0; i <= 20; i++) {
+    const p = K.pose(i / 20, prep), L = p.legs[1], f = v.rad(v.lerp(k.pitchStart, k.pitchEnd, i / 20));
+    if (Math.abs(v.len(v.sub(L.K, L.H)) - BODY.thigh) > 1e-4 || Math.abs(v.len(v.sub(L.A, L.K)) - BODY.shin) > 1e-4) bad('leg length at ' + i / 20);
+    /* go back from the ankle to the pivot: it must not move */
+    const y = L.A[1] - BODY.ankleH * Math.cos(f) + off * Math.sin(f), z = L.A[2] - BODY.ankleH * Math.sin(f) - off * Math.cos(f);
+    if (Math.abs(y - k.stepY) > 1e-6 || Math.abs(z) > 1e-6) bad('foot slips at ' + i / 20);
+    if (p.angles.knee > 12) bad('knees bend at ' + i / 20);
+  }
+  const a = K.pose(0, prep), b = K.pose(1, prep);
+  console.log('  ankle ' + a.angles.ankle.toFixed(0) + '° → ' + b.angles.ankle.toFixed(0) + '°, knee ' + a.angles.knee.toFixed(0) + '°, body rises ' + (b.fr.o[1] - a.fr.o[1]).toFixed(3) + ' m');
+  if (k.pivot === 'ball' ? b.angles.ankle < 20 || a.angles.ankle > -15 : b.angles.ankle > -8) bad('ankle range too small');
+}
+
 Object.keys(D.exercises).forEach((key) => {
   const ex = D.exercises[key], prep = K.prepare(ex.kin), before = fails;
   console.log(key + ': travel ' + prep.travel.toFixed(3) + ' m');
   common(key, ex, prep);
-  (ex.kin.type === 'row' ? row : ex.kin.type === 'squat' ? squat : ex.kin.type === 'knee' ? knee : pulldown)(ex, prep);
+  (ex.kin.type === 'row' ? row : ex.kin.type === 'squat' ? squat : ex.kin.type === 'knee' ? knee : ex.kin.type === 'hinge' ? hinge : ex.kin.type === 'ankle' ? ankle : pulldown)(ex, prep);
   console.log(fails === before ? '  OK' : '  ' + (fails - before) + ' FAILS');
 });
 console.log(fails ? fails + ' FAILS IN TOTAL' : 'ALL OK');

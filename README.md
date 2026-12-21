@@ -12,6 +12,9 @@ Exercises so far:
 - Deep hack squat (`#sentadilla-hack-profunda`)
 - Seated leg extension (`#extension-rodilla`)
 - Seated leg curl (`#curl-femoral-sentado`)
+- Romanian deadlift (`#peso-muerto-rumano`)
+- Standing calf raise (`#elevacion-talones`)
+- Tibialis raise against a wall (`#elevacion-puntas`)
 
 ## How it works
 

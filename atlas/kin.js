@@ -50,8 +50,10 @@
     for (const key in k) BODY[key] = k[key];
     const J = root.ATLAS_BODY.meta.joints, d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
     BODY.thigh = d(J.hipL, J.kneeL); BODY.shin = d(J.kneeL, J.ankleL);
+    BODY.ankleH = J.ankleL[1] - root.ATLAS_BODY.meta.floor; BODY.ankleZ = J.ankleL[2];   // ankle height over the sole, and its place along the foot
   }
-  if (!BODY.thigh) { BODY.thigh = 0.43; BODY.shin = 0.44; BODY.hipHalf = BODY.hipHalf || 0.1; }
+  if (!BODY.thigh) { BODY.thigh = 0.43; BODY.shin = 0.44; BODY.hipHalf = BODY.hipHalf || 0.1; BODY.ankleH = 0.076; BODY.ankleZ = 0.024; }
+  BODY.ballZ = 0.165; BODY.heelZ = -0.02;   // where the foot turns when the heel or the toes lift (rest pose, along the foot)
 
   function section(y) {
     const P = BODY.profile, n = P.length;
@@ -327,7 +329,72 @@
     return out;
   }
 
-  const KINDS = { row: [prepareRow, poseRow], squat: [prepareSquat, poseSquat], knee: [prepareKnee, poseKnee] }, PULL = [preparePull, posePull];
+  /* Direction of the foot bone when the sole is pitched by `a` radians (positive = toes down, heel up). */
+  const footPitch = (a) => { const y = -0.447, z = 0.894, c = Math.cos(a), t = Math.sin(a); return [0, y * c - z * t, y * t + z * c]; };
+  function armAngles(r, fr) {
+    const hum = norm(sub(r.E, r.S)), cl = (x) => Math.max(-1, Math.min(1, x));
+    return { shoulder: deg(Math.acos(cl(-dot(hum, fr.U)))), elbow: 180 - deg(Math.acos(cl(dot(norm(sub(r.S, r.E)), norm(sub(r.W, r.E)))))) };
+  }
+
+  /* ---------- Romanian deadlift: feet planted, hips travel back, trunk tips forward, the bar slides down the legs ---------- */
+  function hingePose(s, k) {
+    const a = rad(lerp(k.shinTop, k.shinBot, s)), b = rad(lerp(k.thighTop, k.thighBot, s)), dx = k.ankleHalf - BODY.hipHalf;
+    const ls = Math.sqrt(BODY.shin * BODY.shin - dx * dx / 4), lt = Math.sqrt(BODY.thigh * BODY.thigh - dx * dx / 4);
+    const ky = BODY.ankleH + ls * Math.cos(a), kz = ls * Math.sin(a);
+    const lean = rad(lerp(k.leanTop, k.leanBot, s)), fr = frame(lean, [0, ky + lt * Math.cos(b), kz - lt * Math.sin(b)]);
+    const out = { s, lean, fr, sides: {}, legs: {}, head: toWorld(fr, BODY.headC), upRot: 0 };
+    for (const side of [-1, 1]) {
+      const H = toWorld(fr, [side * BODY.hipHalf, 0, 0]), A = [side * k.ankleHalf, BODY.ankleH, 0];
+      out.legs[side] = { H, A, K: solveElbow(H, A, BODY.thigh, BODY.shin, norm([side * 0.12, 0, 1])), foot: footPitch(0) };
+    }
+    /* the bar hangs from nearly straight arms and brushes the front of the legs */
+    const L = out.legs[1], G1 = [BODY.shoulderHalf, BODY.shoulderY - 0.012, BODY.shoulderZ || 0], S1 = toWorld(fr, G1);
+    const front = (y) => {
+      const up = y >= L.K[1], t = clamp01(up ? (y - L.K[1]) / (L.H[1] - L.K[1]) : (y - L.A[1]) / (L.K[1] - L.A[1]));
+      return (up ? lerp(L.K[2], L.H[2], t) + lerp(0.066, 0.098, t) / Math.cos(b) : lerp(L.A[2], L.K[2], t) + lerp(0.045, 0.066, t)) + 0.024;
+    };
+    const R = k.armReach * (BODY.upperArm + BODY.forearm), gx = k.gripHalf - S1[0];
+    let y = S1[1] - R, z = front(y);
+    for (let i = 0; i < 12; i++) { z = front(y); const dz = z - S1[2]; y = S1[1] - Math.sqrt(Math.max(0.01, R * R - gx * gx - dz * dz)); }
+    out.bar = [0, y, z]; out.legFront = front(y) - 0.024;
+    for (const side of [-1, 1]) {
+      const G = [side * G1[0], G1[1], G1[2]], S = toWorld(fr, G), W = [side * k.gripHalf, y, z];
+      out.sides[side] = { side, G, S, W, E: solveElbow(S, W, BODY.upperArm, BODY.forearm, norm([side * 0.5, 0, -1])), sc: scapula(G, side, 0, 0.004) };
+    }
+    out.angles = Object.assign(armAngles(out.sides[1], fr), { knee: legAngles(L.H, L.K, L.A), hip: 180 - deg(Math.acos(Math.max(-1, Math.min(1, dot(fr.U, norm(sub(L.K, L.H))))))), lean: deg(lean) });
+    return out;
+  }
+  function prepareHinge(k) {
+    const a = hingePose(0, k), b = hingePose(1, k);
+    return { k, travel: a.bar[1] - b.bar[1], barTop: a.bar, barBot: b.bar, s0: 0.002 };
+  }
+
+  /* ---------- ankle exercises: the foot turns about the ball (calf raise) or the heel (tibialis raise); knees and trunk stay long ---------- */
+  function anklePose(s, k) {
+    const f = rad(lerp(k.pitchStart, k.pitchEnd, s)), c = Math.cos(f), t = Math.sin(f), dz = BODY.ankleZ - (k.pivot === 'ball' ? BODY.ballZ : BODY.heelZ);
+    const ay = k.stepY + BODY.ankleH * c - dz * t, az = BODY.ankleH * t + dz * c, dx = k.footHalf - BODY.hipHalf;
+    const R = 0.999 * (BODY.thigh + BODY.shin), hy = ay + Math.sqrt(R * R - dx * dx - (k.hipZ - az) * (k.hipZ - az));
+    const lean = rad(k.lean), fr = frame(lean, [0, hy, k.hipZ]);
+    const out = { s, lean, fr, sides: {}, legs: {}, head: toWorld(fr, BODY.headC), upRot: 0, toesFlat: k.pivot === 'ball', stepY: k.stepY };
+    for (const side of [-1, 1]) {
+      const H = toWorld(fr, [side * BODY.hipHalf, 0, 0]), A = [side * k.footHalf, ay, az];
+      out.legs[side] = { H, A, K: solveElbow(H, A, BODY.thigh, BODY.shin, norm([side * 0.1, 0, 1])), foot: footPitch(f), ball: [side * k.footHalf, k.stepY, 0] };
+      const G = [side * BODY.shoulderHalf, BODY.shoulderY - (k.handles ? 0 : 0.01), BODY.shoulderZ || 0], S = toWorld(fr, G), P = k.armPole;
+      const W = k.handles ? toWorld(fr, [side * k.gripHalf, k.handles[1], k.handles[2]])
+        : add(S, [side * 0.07, -0.985 * Math.sqrt(Math.pow(BODY.upperArm + BODY.forearm, 2) - 0.0074), 0.05]);
+      out.sides[side] = { side, G, S, W, E: solveElbow(S, W, BODY.upperArm, BODY.forearm, dirWorld(fr, [side * P[0], P[1], P[2]])), sc: scapula(G, side, 0, 0), hx: k.handles ? null : [0, 0, 1] };
+    }
+    const L = out.legs[1], sh = sub(L.K, L.A);
+    out.bar = [0, out.sides[1].W[1], out.sides[1].W[2]];
+    out.angles = Object.assign(armAngles(out.sides[1], fr), { knee: legAngles(L.H, L.K, L.A), hip: 0, lean: k.lean, ankle: deg(f) - deg(Math.atan2(sh[2], sh[1])) });   // ankle: + plantarflexed, − dorsiflexed
+    return out;
+  }
+  function prepareAnkle(k) {
+    const a = anklePose(0, k), b = anklePose(1, k);
+    return { k, travel: Math.abs(b.fr.o[1] - a.fr.o[1]), barTop: a.bar, barBot: b.bar, s0: 0.002 };
+  }
+
+  const KINDS = { row: [prepareRow, poseRow], squat: [prepareSquat, poseSquat], knee: [prepareKnee, poseKnee], hinge: [prepareHinge, (s, p) => hingePose(s, p.k)], ankle: [prepareAnkle, (s, p) => anklePose(s, p.k)] }, PULL = [preparePull, posePull];
   const prepare = (k) => (KINDS[k.type] || PULL)[0](k);
   const pose = (s, prep) => (KINDS[prep.k.type] || PULL)[1](s, prep);
 

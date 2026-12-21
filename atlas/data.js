@@ -32,6 +32,10 @@
     bicFem: { name: 'Bíceps femoral', short: 'Bíceps femoral', latin: 'Biceps femoris', origin: 'Tuberosidad isquiática (cabeza larga) y línea áspera del fémur (cabeza corta)', insertion: 'Cabeza del peroné', labelSide: 1 },
     semiten: { name: 'Semitendinoso', short: 'Semitendinoso', latin: 'Semitendinosus', origin: 'Tuberosidad isquiática', insertion: 'Cara medial de la tibia (pata de ganso)', labelSide: -1 },
     semimem: { name: 'Semimembranoso', short: 'Semimembranoso', latin: 'Semimembranosus', origin: 'Tuberosidad isquiática', insertion: 'Cóndilo medial de la tibia', labelSide: -1 },
+    gasMed: { name: 'Gemelo medial', short: 'Gemelo medial', latin: 'Gastrocnemius, caput mediale', origin: 'Cóndilo medial del fémur', insertion: 'Calcáneo (tendón de Aquiles)', labelSide: -1 },
+    gasLat: { name: 'Gemelo lateral', short: 'Gemelo lateral', latin: 'Gastrocnemius, caput laterale', origin: 'Cóndilo lateral del fémur', insertion: 'Calcáneo (tendón de Aquiles)', labelSide: 1 },
+    tibAnt: { name: 'Tibial anterior', short: 'Tibial anterior', latin: 'Tibialis anterior', origin: 'Cóndilo lateral y cara lateral de la tibia', insertion: 'Cuneiforme medial y base del primer metatarsiano', labelSide: 1 },
+    extDig: { name: 'Extensor largo de los dedos', short: 'Extensor de los dedos', latin: 'Extensor digitorum longus', origin: 'Cóndilo lateral de la tibia y peroné', insertion: 'Falanges de los dedos 2 a 5', labelSide: -1 },
     gastroc: { name: 'Gemelos', short: 'Gemelos', latin: 'Gastrocnemius', origin: 'Cóndilos del fémur', insertion: 'Calcáneo (tendón de Aquiles)', labelSide: 1 },
     soleus: { name: 'Sóleo', short: 'Sóleo', latin: 'Soleus', origin: 'Cara posterior de la tibia y el peroné', insertion: 'Calcáneo (tendón de Aquiles)', labelSide: -1 },
     abs: { name: 'Recto abdominal', short: 'Recto abdominal', latin: 'Rectus abdominis', origin: 'Pubis', insertion: 'Cartílagos costales 5–7 y apófisis xifoides', labelSide: -1 }
@@ -111,6 +115,36 @@
       cite: 'Maeo S. et al. (2021). Greater hamstrings muscle hypertrophy but similar damage protection after training at long versus short muscle lengths. Med Sci Sports Exerc 53(4).',
       url: 'https://pubmed.ncbi.nlm.nih.gov/33009197/',
       what: '20 adultos, 12 semanas; una pierna con curl sentado y la otra tumbado. Volumen por resonancia.'
+    },
+    delgado2019: {
+      short: 'Delgado et al. 2019',
+      cite: 'Delgado J., Drinkwater E.J., Banyard H.G., Haff G.G., Nosaka K. (2019). Comparison between back squat, Romanian deadlift, and barbell hip thrust for leg and hip muscle activities during hip extension. J Strength Cond Res 33(10):2595–2601.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/31356511/',
+      what: '8 hombres con experiencia, a 60 kg y a 1RM. EMG de vasto lateral, bíceps femoral y glúteo mayor.'
+    },
+    morin2025: {
+      short: 'Morin et al. 2025',
+      cite: 'Morin T., Doguet V., Nordez A., Caillet A., Lacourpaille L. (2025). Minimal role of hamstring hypertrophy in strength transfer between Nordic hamstring and stiff-leg deadlift: a blinded randomized controlled trial. J Strength Cond Res 39(9):924–932.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/40644669/',
+      what: '36 personas sin experiencia, 9 semanas; curl nórdico, peso muerto con piernas rígidas o nada. Volumen por ultrasonido 3D.'
+    },
+    kinoshita2023: {
+      short: 'Kinoshita et al. 2023',
+      cite: 'Kinoshita M. et al. (2023). Triceps surae muscle hypertrophy is greater after standing versus seated calf-raise training. Front Physiol 14:1272106.',
+      url: 'https://www.frontiersin.org/journals/physiology/articles/10.3389/fphys.2023.1272106/full',
+      what: '14 adultos sin experiencia, 12 semanas; una pierna de pie y la otra sentada. Volumen por resonancia.'
+    },
+    kassiano2023: {
+      short: 'Kassiano et al. 2023',
+      cite: 'Kassiano W. et al. (2023). Greater gastrocnemius muscle hypertrophy after partial range of motion training performed at long muscle lengths. J Strength Cond Res 37(9):1746–1753.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/37015016/',
+      what: '42 mujeres jóvenes, 8 semanas de elevación de talones en prensa: recorrido completo, mitad baja o mitad alta.'
+    },
+    psatha2017: {
+      short: 'Psatha et al. 2017',
+      cite: 'Psatha M. et al. (2017). Age-related changes in the effects of strength training on lower leg muscles in healthy individuals measured using MRI. BMJ Open Sport Exerc Med 3(1):e000249.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/28761720/',
+      what: '44 hombres y mujeres sanos de tres grupos de edad, 8 semanas, dos días por semana. Resonancia de la pierna.'
     },
     clark2019: {
       short: 'Clark et al. 2019',
@@ -498,6 +532,149 @@
     ],
     caveat: 'Maeo 2021 comparó dos curl, no el curl con el peso muerto rumano. El asiento se dibuja translúcido para que se vean los músculos.'
   };
+
+  exercises['peso-muerto-rumano'] = {
+    name: 'Peso muerto rumano',
+    variant: 'Barra',
+    grip: 'De pie, pies a la anchura de las caderas, agarre prono por fuera de las piernas',
+    actions: [['Cadera', 'Flexión al bajar, extensión al subir'], ['Rodilla', 'Algo flexionada, casi fija'], ['Espalda', 'Recta: sostiene, no se mueve']],
+    tempo: { con: 2.4, hold: 0.3, ecc: 1.4, stretch: 0.5 },
+    tempoWords: ['bajada', 'pausa abajo', 'subida'],
+    effortFlip: true,
+    phases: {
+      con: ['Excéntrica', 'la cadera va hacia atrás'], hold: ['Pausa', 'isquiotibiales estirados'],
+      ecc: ['Concéntrica', 'empujas la cadera adelante'], stretch: ['Arriba', 'cadera extendida']
+    },
+    segs: ['Baja', 'Pausa', 'Sube', 'Arriba'],
+    hud: [['Cadera', 'hip'], ['Rodilla', 'knee'], ['Torso', 'lean']],
+    aria: 'Figura 3D haciendo el peso muerto rumano con barra. Arrastra para girarla.',
+    machine: 'barbell', defaultMuscle: 'bicFem',
+    view: { target: [0, 0.86, 0], fitH: 1.0, fitW: 0.92, floorZ: 0, shadow: 1.6, noFade: true, yaw: 2.2, pitch: 0.12, contact: [2.3, Math.PI / 2],
+      narrow: { target: [0, 0.86, 0], fitH: 1.0, fitW: 0.70 } },
+    kin: { type: 'hinge', shinTop: 3, shinBot: -3, thighTop: 4, thighBot: 29, leanTop: 1, leanBot: -68, ankleHalf: 0.13, gripHalf: 0.26, armReach: 0.998 },
+    muscles: {
+      bicFem: { tier: 3, profile: 'end', does: 'Extiende la cadera. Abajo está muy estirado, porque la cadera se flexiona y la rodilla casi no.', note: 'Solo trabaja la cabeza larga: la corta no cruza la cadera.' },
+      semiten: { tier: 3, profile: 'end', does: 'Extiende la cadera junto a los otros isquiotibiales.', note: 'En Morin 2025 respondió sobre todo al curl nórdico, no al peso muerto.', src: ['morin2025'] },
+      semimem: { tier: 3, profile: 'end', does: 'Extiende la cadera desde una posición muy estirada.', note: 'Fue el isquiotibial que más creció con el peso muerto con piernas rígidas, un 11% (Morin 2025).', src: ['morin2025'] },
+      gluteMax: { tier: 3, profile: 'end', does: 'Extiende la cadera para volver a ponerte de pie.', note: 'A carga máxima, su activación no fue distinta de la del hip thrust (Delgado 2019).', src: ['delgado2019'] },
+      adductor: { tier: 2, profile: 'end', does: 'El aductor mayor ayuda a extender la cadera cuando está flexionada.', note: 'Papel asignado por su acción articular; no viene de los estudios citados.' },
+      erector: { tier: 2, profile: 'const', does: 'Mantienen la espalda recta sin moverse. Cuanto más te inclinas, más trabajan.', note: '' },
+      latU: { tier: 1, profile: 'const', does: 'Mantiene la barra pegada a las piernas.', note: '' },
+      latM: { tier: 1, profile: 'const', does: 'Mantiene la barra pegada a las piernas.', note: '' },
+      latL: { tier: 1, profile: 'const', does: 'Mantiene la barra pegada a las piernas.', note: '' },
+      trapM: { tier: 1, profile: 'const', does: 'Evita que los hombros se vayan hacia delante.', note: '' },
+      trapL: { tier: 1, profile: 'const', does: 'Ayuda a fijar las escápulas.', note: '' },
+      forearm: { tier: 1, profile: 'const', labelSide: 1, does: 'Sostienen la barra.', note: 'Si fallan antes que los isquiotibiales, usa correas.' }
+    },
+    cues: [
+      'Lleva la cadera hacia atrás, como para cerrar una puerta. No pienses en bajar la barra.',
+      'Barra pegada a los muslos y a las tibias todo el tiempo.',
+      'Rodillas algo flexionadas y casi quietas. Espalda recta, cuello alineado.',
+      'Baja hasta donde llegues sin redondear la espalda, y sube apretando el glúteo.'
+    ],
+    findings: [
+      {
+        title: 'Complementa al curl, no lo repite',
+        body: 'Con peso muerto a piernas rígidas creció sobre todo el semimembranoso (11%); con curl nórdico, el semitendinoso (24%). En total, los isquiotibiales crecieron un 7% y un 11%, sin diferencia clara entre los dos. Son ejercicios parecidos a los del atlas, no los mismos.',
+        level: 'limitada', src: ['morin2025']
+      },
+      {
+        title: 'Trabaja la cadera, no el cuádriceps',
+        body: 'A carga máxima activó el glúteo de forma parecida al hip thrust, y el vasto lateral menos que la sentadilla. Es EMG de 8 hombres, no crecimiento.',
+        level: 'limitada', src: ['delgado2019']
+      }, volume
+    ],
+    caveat: 'No encontré estudios que midan crecimiento con el peso muerto rumano en concreto. Lo más cercano es el de piernas rígidas, que flexiona menos las rodillas.'
+  };
+
+  const legView = { target: [0, 0.66, 0.05], fitH: 0.74, fitW: 0.70, shadow: 1.5, floorZ: 0 };
+  exercises['elevacion-talones'] = {
+    name: 'Elevación de pantorrilla',
+    variant: 'De pie',
+    grip: 'De pie en la máquina, puntas de los pies sobre el escalón y rodillas estiradas',
+    actions: [['Tobillo', 'Flexión plantar: de talón bajo a puntillas'], ['Rodilla', 'Estirada, para que trabajen los gemelos']],
+    tempo: { con: 1.2, hold: 0.6, ecc: 2.0, stretch: 0.8 },
+    tempoWords: ['subida', 'pausa arriba', 'bajada'],
+    phases: {
+      con: ['Concéntrica', 'subes a puntillas'], hold: ['Pausa', 'máxima contracción'],
+      ecc: ['Excéntrica', 'bajas frenando'], stretch: ['Estiramiento', 'talón por debajo del escalón']
+    },
+    segs: ['Sube', 'Pausa', 'Baja', 'Estira'],
+    hud: [['Tobillo', 'ankle'], ['Rodilla', 'knee'], ['Torso', 'lean']],
+    aria: 'Figura 3D haciendo la elevación de talones de pie en máquina. Arrastra para girarla.',
+    machine: 'calf', defaultMuscle: 'gasMed',
+    view: vary(legView, { yaw: 2.55, pitch: 0.06, contact: [2.6, Math.PI / 2], narrow: { target: [0, 0.60, 0], fitH: 0.68, fitW: 0.42 } }),
+    kin: { type: 'ankle', pivot: 'ball', stepY: 0.20, pitchStart: -18, pitchEnd: 36, footHalf: 0.12, hipZ: -0.08, lean: 0, gripHalf: 0.25, handles: [0, 0.43, 0.22], armPole: [0.7, -1, 0.35] },
+    muscles: {
+      gasMed: { tier: 3, profile: 'pull', does: 'Levanta el talón. Cruza la rodilla, así que tenerla estirada lo mantiene largo.', note: 'De pie creció un 9,2%; sentado, un 0,6% (Kinoshita 2023).', src: ['kinoshita2023'] },
+      gasLat: { tier: 3, profile: 'pull', does: 'Levanta el talón junto al gemelo medial.', note: 'De pie creció un 12,4%; sentado, un 1,7% (Kinoshita 2023).', src: ['kinoshita2023'] },
+      soleus: { tier: 3, profile: 'pull', does: 'Levanta el talón. Está debajo de los gemelos y no cruza la rodilla.', note: 'Creció poco y parecido de pie (2,1%) que sentado (2,9%), según Kinoshita 2023.', src: ['kinoshita2023'] }
+    },
+    cues: [
+      'Baja el talón por debajo del escalón y quédate un momento ahí.',
+      'Rodillas estiradas, sin bloquearlas con fuerza.',
+      'Sube todo lo que puedas, repartiendo el peso hacia el dedo gordo.',
+      'Baja frenando, sin rebotar.'
+    ],
+    findings: [
+      {
+        title: 'De pie, no sentado',
+        body: 'Una pierna entrenó de pie y la otra sentada durante 12 semanas. De pie, los gemelos crecieron entre un 9% y un 12%; sentado, casi nada. El sóleo creció igual en las dos. Si haces un solo ejercicio de pantorrilla, que sea de pie.',
+        level: 'limitada', src: ['kinoshita2023']
+      },
+      {
+        title: 'La parte de abajo es la que más cuenta',
+        body: 'Hacer solo la mitad baja del recorrido hizo crecer más el gemelo medial (15%) que el recorrido completo (7%) o la mitad alta (3%). En el lateral no hubo diferencia clara con el recorrido completo. Fue en mujeres jóvenes y en prensa. En la práctica: no recortes el estiramiento y, cuando no puedas subir del todo, sigue con repeticiones cortas abajo.',
+        level: 'limitada', src: ['kassiano2023']
+      }, volume
+    ],
+    caveat: 'El ángulo del tobillo es positivo de puntillas y negativo con el talón bajo.'
+  };
+
+  exercises['elevacion-puntas'] = {
+    name: 'Elevación de tibial',
+    variant: 'En pared',
+    grip: 'Espalda y glúteos contra la pared, talones unos 25 cm por delante, piernas estiradas',
+    actions: [['Tobillo', 'Flexión dorsal: la punta sube hacia la espinilla'], ['Rodilla', 'Estirada']],
+    tempo: { con: 0.9, hold: 0.6, ecc: 1.6, stretch: 0.4 },
+    tempoWords: ['subida', 'pausa arriba', 'bajada'],
+    phases: {
+      con: ['Concéntrica', 'levantas las puntas'], hold: ['Pausa', 'máxima contracción'],
+      ecc: ['Excéntrica', 'bajas frenando'], stretch: ['Estiramiento', 'pies planos']
+    },
+    segs: ['Sube', 'Pausa', 'Baja', 'Estira'],
+    hud: [['Tobillo', 'ankle'], ['Rodilla', 'knee'], ['Torso', 'lean']],
+    aria: 'Figura 3D haciendo la elevación de puntas apoyada en la pared. Arrastra para girarla.',
+    machine: 'wall', defaultMuscle: 'tibAnt',
+    view: vary(legView, { target: [0, 0.54, 0], fitH: 0.62, noFade: true, yaw: 0.75, pitch: 0.14, contact: [0.7, Math.PI / 2], narrow: { target: [0, 0.50, 0], fitH: 0.60, fitW: 0.38 } }),
+    kin: { type: 'ankle', pivot: 'heel', stepY: 0, pitchStart: 0, pitchEnd: -30, footHalf: 0.12, hipZ: -0.26, lean: 0, armPole: [0.4, 0, -1] },
+    muscles: {
+      tibAnt: { tier: 3, profile: 'pull', does: 'Levanta la punta del pie. Es el músculo carnoso justo por fuera de la espinilla.', note: 'Al caminar, frena la caída del pie después de apoyar el talón.' },
+      extDig: { tier: 2, profile: 'pull', does: 'Levanta los dedos y ayuda a subir el pie.', note: 'Papel asignado por su acción articular.' }
+    },
+    cues: [
+      'Cuanto más lejos de la pared pongas los pies, más difícil es.',
+      'Sube las puntas todo lo que puedas, apoyado solo en los talones.',
+      'No dobles las rodillas ni despegues la cadera de la pared.',
+      'Baja frenando hasta que casi toque el suelo.'
+    ],
+    findings: [
+      {
+        title: 'Hay muy poca evidencia de que crezca con entrenamiento',
+        body: 'En el estudio que encontré con adultos sanos, 8 semanas de entrenamiento aumentaron la fuerza para levantar el pie en la mayoría de los grupos, pero el tamaño del tibial no cambió. Tampoco cambió el de la pantorrilla, así que puede que el plan fuera corto o suave. No usó este ejercicio contra la pared.',
+        level: 'limitada', src: ['psatha2017']
+      },
+      {
+        title: 'Para qué sí tiene sentido',
+        body: 'Equilibra el trabajo de la pantorrilla y suma fuerza en el tobillo. Se recomienda a menudo para la espinilla y la rodilla, pero no encontré un estudio que lo pruebe con este ejercicio.',
+        level: 'hipotesis', src: []
+      }
+    ],
+    caveat: 'Con la pared solo cargas tu propio peso. Para progresar: aleja los pies, hazlo a una pierna o usa una máquina o barra para tibial. El ángulo del tobillo es negativo cuando la punta sube.'
+  };
+
+  const AREAS = { Espalda: ['jalon-abierto', 'remo-abierto'], Muslo: ['sentadilla-hack', 'sentadilla-hack-profunda', 'extension-rodilla', 'curl-femoral-sentado', 'peso-muerto-rumano'], 'Pierna baja': ['elevacion-talones', 'elevacion-puntas'] };
+  Object.keys(AREAS).forEach((a) => AREAS[a].forEach((k) => { exercises[k].area = a; }));
 
   const levels = {
     solida: 'Evidencia sólida',

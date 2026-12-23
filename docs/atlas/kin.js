@@ -15,6 +15,7 @@
   const lerp3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
   const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
   const smooth = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
+  const smoother = (x) => { x = clamp01(x); return x * x * x * (x * (6 * x - 15) + 10); };   // starts and ends without a jolt
   const deg = (r) => (r * 180) / Math.PI;
   const rad = (d) => (d * Math.PI) / 180;
 
@@ -147,13 +148,22 @@
     infAngle: [-0.085, -0.125, -0.070],
     fossa: [-0.060, -0.050, -0.070]
   };
-  /* abd: how far the medial border moves away from (+) or toward (−) the spine, in metres (protraction / retraction). */
+  /* Like backSurf, for landmarks that must stay on the back. At the edge of the torso the surface turns forward at a right angle, and at
+     neck height the outline is the neck's: both made a landmark leap from the back to the flank. Here the reach to the side fades out
+     before the edge. `high` is for the upper corner, which lies beside the neck: its depth is the one of the upper back. */
+  function onBack(x, y, off, high) {
+    const yb = !high ? y : 0.485 - 0.03 * Math.log(1 + Math.exp((0.485 - y) / 0.03)), a = section(yb).a, from = 0.72 * a, room = 0.2 * a, ax = Math.abs(x);
+    const q = surf(Math.sign(x) * (ax < from ? ax : from + room * Math.tanh((ax - from) / room)), yb, off, -1);
+    return [q[0], y, q[2]];
+  }
+  /* abd: how far the medial border moves away from (+) or toward (−) the spine, in metres (protraction / retraction).
+     The pulldown leaves it out and keeps the landmarks it was approved with. */
   function scapula(G, side, upRot, abd) {
-    const c = Math.cos(upRot), s = Math.sin(upRot), out = {}, ab = abd || 0;
+    const c = Math.cos(upRot), s = Math.sin(upRot), out = {}, ab = abd || 0, back = abd == null ? backSurf : onBack;
     for (const key in SCAP) {
       const r = SCAP[key], slide = key === 'acromion' ? 0 : key === 'spineLat' ? ab * 0.5 : ab;
       const p = [G[0] + side * (r[0] * c - r[1] * s + slide), G[1] + r[0] * s + r[1] * c, G[2] + r[2]];
-      out[key] = (key === 'acromion') ? p : (key === 'spineLat' ? pushOut(p, 0.012) : backSurf(p[0], p[1], 0.008));
+      out[key] = (key === 'acromion') ? p : (key === 'spineLat' ? pushOut(p, 0.012) : back(p[0], p[1], 0.008, key === 'supAngle'));
     }
     return out;
   }
@@ -205,8 +215,15 @@
   }
 
   /* ---------- seated row: the bar travels almost horizontally toward the abdomen ---------- */
+  /* Shoulder blades: they start the pull, as fast as the bar and with the arms still straight, hold while the elbows travel,
+     and come together the rest of the way in the squeeze. On the way back they are the last to give. */
+  const LEAD = 0.62;   // share of the retraction done at the start
+  function retraction(s, s0) {
+    const y = Math.min(1, s / (1.8 * LEAD * s0)), y3 = y * y * y;
+    return LEAD * (1.8 * (y - 6 * y3 + 8 * y3 * y - 3 * y3 * y * y) + 10 * y3 - 15 * y3 * y + 6 * y3 * y * y) + (1 - LEAD) * smoother((s - 0.42) / 0.58);
+  }
   function glenoRow(s, side, k, s0) {
-    const sc = k.scap, r = depression(s, s0);     // scapular retraction leads the elbow
+    const sc = k.scap, r = retraction(s, s0);
     return [
       side * (BODY.shoulderHalf + lerp(sc.start[0], sc.end[0], r)),
       BODY.shoulderY + lerp(sc.start[1], sc.end[1], r),
@@ -223,13 +240,18 @@
     const travel = len(sub(barStart, barEnd));
     return { k, barTop: barStart, barBot: barEnd, travel, s0: Math.abs(k.scap.start[2] - k.scap.end[2]) / travel };
   }
+  /* Through the same three directions as poleAt, along a curve, so that the elbow does not change course at half-way. */
+  function poleArc(s, side, k) {
+    const P = k.pole, a = (1 - s) * (1 - 2 * s), b = 4 * s * (1 - s), c = s * (2 * s - 1), at = (i) => P[0][i] * a + P[1][i] * b + P[2][i] * c;
+    return [at(0) * side, at(1), at(2)];
+  }
   /* Row: s = 0 arms straight (shoulder blades apart) … 1 bar at the abdomen (shoulder blades together). */
   function poseRow(s, prep) {
     const k = prep.k, L1 = BODY.upperArm, L2 = BODY.forearm;
     const lean = rad(lerp(k.leanStart, k.leanEnd, smooth(s)));
     const fr = frame(lean);
     const bar = lerp3(prep.barTop, prep.barBot, s);
-    const lead = depression(s, prep.s0);
+    const lead = retraction(s, prep.s0);
     const upRot = rad(lerp(k.scap.upRotStart, k.scap.upRotEnd, smooth(s)));
     const abd = lerp(k.scap.abdStart, k.scap.abdEnd, lead);
     const out = { s, lean, fr, bar, sides: {}, head: toWorld(fr, BODY.headC), upRot };
@@ -237,7 +259,7 @@
       const G = glenoRow(s, side, k, prep.s0);
       const S = toWorld(fr, G);
       const W = [side * k.gripHalf, bar[1], bar[2]];
-      const E = solveElbow(S, W, L1, L2, dirWorld(fr, poleAt(s, side, k)));
+      const E = solveElbow(S, W, L1, L2, dirWorld(fr, poleArc(s, side, k)));
       out.sides[side] = { side, G, S, E, W, sc: scapula(G, side, upRot, abd) };
     }
     const r = out.sides[1], down = mul(fr.U, -1), hum = norm(sub(r.E, r.S));
@@ -312,13 +334,16 @@
     const d = add(mul(prep.T, Math.cos(a)), mul(prep.N, -Math.sin(a)));   // along the shin
     const f = add(mul(prep.N, Math.cos(a)), mul(prep.T, Math.sin(a)));    // out of the front of the shin
     const out = { s, lean: prep.lean, fr, sides: {}, legs: {}, head: toWorld(fr, BODY.headC), upRot: 0, bar: [0, h[1], h[2]], shinDir: d, shinFront: f };
+    /* The feet are not part of the lift: in the extension they hang loose and come up as the legs take the load; in the curl they stay
+       pulled up. drop: how far the foot points down from square to the shin (27° = standing on flat ground). */
+    const drop = rad(k.curl ? lerp(24, 13, smoother(s / 0.6)) : lerp(43, 19, smoother(s / 0.7)));
     for (const side of [-1, 1]) {
       const G = [side * BODY.shoulderHalf, BODY.shoulderY, BODY.shoulderZ || 0], S = toWorld(fr, G), W = [side * k.gripHalf, h[1], h[2]];
       const P = k.armPole, E = solveElbow(S, W, BODY.upperArm, BODY.forearm, [side * P[0], P[1], P[2]]);
       out.sides[side] = { side, G, S, E, W, sc: scapula(G, side, 0, 0) };
       const H = toWorld(fr, [side * BODY.hipHalf, 0, 0]), x = [side * 0.03, 0, 0];
       const K1 = add(H, mul(norm(add(prep.T, x)), BODY.thigh)), A = add(K1, mul(norm(add(d, x)), BODY.shin));
-      out.legs[side] = { H, K: K1, A, foot: norm(add(mul(d, 0.36), mul(f, 0.93))) };
+      out.legs[side] = { H, K: K1, A, foot: norm(add(mul(d, Math.sin(drop)), mul(f, Math.cos(drop)))) };
     }
     const r = out.sides[1], hum = norm(sub(r.E, r.S));
     out.angles = {
@@ -337,11 +362,14 @@
   }
 
   /* ---------- Romanian deadlift: feet planted, hips travel back, trunk tips forward, the bar slides down the legs ---------- */
+  /* The joints take turns: the hips go back first and the shins straighten up with them, so the knees only follow; then the shins stay
+     still and the trunk, which started a little late, does the rest. Going up it is the same in reverse. */
+  const ahead = (s, k) => s + k * s * (1 - s);
   function hingePose(s, k) {
-    const a = rad(lerp(k.shinTop, k.shinBot, s)), b = rad(lerp(k.thighTop, k.thighBot, s)), dx = k.ankleHalf - BODY.hipHalf;
+    const a = rad(lerp(k.shinTop, k.shinBot, 1 - Math.pow(1 - Math.min(1, s / 0.62), 3))), b = rad(lerp(k.thighTop, k.thighBot, ahead(s, 0.08))), dx = k.ankleHalf - BODY.hipHalf;
     const ls = Math.sqrt(BODY.shin * BODY.shin - dx * dx / 4), lt = Math.sqrt(BODY.thigh * BODY.thigh - dx * dx / 4);
     const ky = BODY.ankleH + ls * Math.cos(a), kz = ls * Math.sin(a);
-    const lean = rad(lerp(k.leanTop, k.leanBot, s)), fr = frame(lean, [0, ky + lt * Math.cos(b), kz - lt * Math.sin(b)]);
+    const lean = rad(lerp(k.leanTop, k.leanBot, ahead(s, -0.08))), fr = frame(lean, [0, ky + lt * Math.cos(b), kz - lt * Math.sin(b)]);
     const out = { s, lean, fr, sides: {}, legs: {}, head: toWorld(fr, BODY.headC), upRot: 0 };
     for (const side of [-1, 1]) {
       const H = toWorld(fr, [side * BODY.hipHalf, 0, 0]), A = [side * k.ankleHalf, BODY.ankleH, 0];
@@ -349,13 +377,15 @@
     }
     /* the bar hangs from nearly straight arms and brushes the front of the legs */
     const L = out.legs[1], G1 = [BODY.shoulderHalf, BODY.shoulderY - 0.012, BODY.shoulderZ || 0], S1 = toWorld(fr, G1);
+    /* front of the leg at height y: a line along the shin and one along the thigh, rounded into each other over the kneecap */
     const front = (y) => {
-      const up = y >= L.K[1], t = clamp01(up ? (y - L.K[1]) / (L.H[1] - L.K[1]) : (y - L.A[1]) / (L.K[1] - L.A[1]));
-      return (up ? lerp(L.K[2], L.H[2], t) + lerp(0.066, 0.098, t) / Math.cos(b) : lerp(L.A[2], L.K[2], t) + lerp(0.045, 0.066, t)) + 0.024;
+      const u = (y - L.K[1]) / (L.H[1] - L.K[1]), d = (y - L.A[1]) / (L.K[1] - L.A[1]);
+      const thigh = lerp(L.K[2] + 0.066, L.H[2] + 0.098 / Math.cos(b), u), shin = lerp(L.A[2] + 0.045, L.K[2] + 0.066, d);
+      return lerp(shin, thigh, smoother((y - L.K[1]) / 0.14 + 0.5)) + 0.024;
     };
     const R = k.armReach * (BODY.upperArm + BODY.forearm), gx = k.gripHalf - S1[0];
     let y = S1[1] - R, z = front(y);
-    for (let i = 0; i < 12; i++) { z = front(y); const dz = z - S1[2]; y = S1[1] - Math.sqrt(Math.max(0.01, R * R - gx * gx - dz * dz)); }
+    for (let i = 0; i < 24; i++) { z = front(y); const dz = z - S1[2]; y = S1[1] - Math.sqrt(Math.max(0.01, R * R - gx * gx - dz * dz)); }
     out.bar = [0, y, z]; out.legFront = front(y) - 0.024;
     for (const side of [-1, 1]) {
       const G = [side * G1[0], G1[1], G1[2]], S = toWorld(fr, G), W = [side * k.gripHalf, y, z];
@@ -376,9 +406,13 @@
     const R = 0.999 * (BODY.thigh + BODY.shin), hy = ay + Math.sqrt(R * R - dx * dx - (k.hipZ - az) * (k.hipZ - az));
     const lean = rad(k.lean), fr = frame(lean, [0, hy, k.hipZ]);
     const out = { s, lean, fr, sides: {}, legs: {}, head: toWorld(fr, BODY.headC), upRot: 0, toesFlat: k.pivot === 'ball', stepY: k.stepY };
+    /* On tiptoe the heel turns in and the load rolls towards the big toe. */
+    const turn = k.pivot === 'ball' ? rad(5) * smoother((s - 0.25) / 0.75) : 0, ct = Math.cos(turn), st = Math.sin(turn);
+    /* Lifting the toes: they pull up first and the foot follows. */
+    const toePitch = k.pivot === 'heel' ? f - rad(13) * smoother(s / 0.4) * (1 - 0.4 * smoother((s - 0.5) / 0.5)) : 0, span = k.pivot === 'heel' ? BODY.ballZ - BODY.heelZ : 0;
     for (const side of [-1, 1]) {
-      const H = toWorld(fr, [side * BODY.hipHalf, 0, 0]), A = [side * k.footHalf, ay, az];
-      out.legs[side] = { H, A, K: solveElbow(H, A, BODY.thigh, BODY.shin, norm([side * 0.1, 0, 1])), foot: footPitch(f), ball: [side * k.footHalf, k.stepY, 0] };
+      const H = toWorld(fr, [side * BODY.hipHalf, 0, 0]), A = [side * (k.footHalf + az * st), ay, az * ct], ft = footPitch(f);
+      out.legs[side] = { H, A, K: solveElbow(H, A, BODY.thigh, BODY.shin, norm([side * 0.1, 0, 1])), foot: [side * ft[2] * st, ft[1], ft[2] * ct], ball: [side * k.footHalf, k.stepY - span * t, span * c], pivot: [side * k.footHalf, k.stepY, 0], toePitch }   /* pivot: where the foot turns and the floor pushes, ball or heel */;
       const G = [side * BODY.shoulderHalf, BODY.shoulderY - (k.handles ? 0 : 0.01), BODY.shoulderZ || 0], S = toWorld(fr, G), P = k.armPole;
       const W = k.handles ? toWorld(fr, [side * k.gripHalf, k.handles[1], k.handles[2]])
         : add(S, [side * 0.07, -0.985 * Math.sqrt(Math.pow(BODY.upperArm + BODY.forearm, 2) - 0.0074), 0.05]);
@@ -398,23 +432,56 @@
   const prepare = (k) => (KINDS[k.type] || PULL)[0](k);
   const pose = (s, prep) => (KINDS[prep.k.type] || PULL)[1](s, prep);
 
-  /* Time (0..1 of the cycle) → phase and s. */
+  /* ---------- timing ---------- */
+  /* How each stroke is spread over time, picked by `tempo.move` in data.js (no name = 'base'). Each stroke is a list of pushes
+     [from, to, share]: moments in the stroke (0 = its phase starts, 1 = its phase ends) and the share of the travel that push covers
+     (the shares add up to 1). A push gains and loses speed without a jolt, so overlapping pushes give any profile with position, speed
+     and acceleration all continuous: a narrow early push is a quick start; a gap between two is the sticking region, where the leverage is
+     worst; a chain of equal ones (steady) is a controlled, even speed. `to` may go past 1: the stroke then settles inside the pause that
+     follows, which is how the squeeze and the soft turn-around are made. `from` a little over 0 is the moment of bracing against the load.
+     con is always s rising: in the squats and the deadlift that is the way down, and ecc is the push. */
+  const steady = (a, b, n) => { const w = 2 * (b - a) / (n + 1), out = []; for (let i = 0; i < n; i++) out.push([a + i * w / 2, a + i * w / 2 + w, 1 / n]); return out; };
+  const MOVES = {
+    base: { con: [[0, 0.62, 0.42], [0.22, 0.88, 0.34], [0.52, 1.12, 0.24]], ecc: steady(0, 1.06, 4) },
+    /* a short first push for the shoulder blades alone; the last third is the hard part: elbows beside the trunk, lats short */
+    jalon: { con: [[0, 0.42, 0.13], [0.18, 0.70, 0.43], [0.36, 0.92, 0.22], [0.56, 1.14, 0.22]], ecc: steady(0, 1.06, 5) },
+    /* same, and the shoulder blades come together in the pause */
+    remo: { con: [[0, 0.42, 0.13], [0.16, 0.69, 0.43], [0.36, 0.92, 0.21], [0.56, 1.16, 0.23]], ecc: steady(0, 1.06, 5) },
+    /* down: brakes on the way in; up: out of the hole, slow past parallel, then away, and easy before the knees lock */
+    hack: { con: [[0, 0.6, 0.38], [0.22, 0.86, 0.38], [0.5, 1.1, 0.24]], ecc: [[0.02, 0.56, 0.34], [0.24, 0.82, 0.24], [0.44, 1.14, 0.42]] },
+    hackProfunda: { con: [[0, 0.56, 0.36], [0.2, 0.82, 0.38], [0.48, 1.1, 0.26]], ecc: [[0.02, 0.54, 0.32], [0.22, 0.8, 0.22], [0.42, 1.14, 0.46]] },
+    /* the last degrees are the hardest: it slows down into them */
+    extension: { con: [[0, 0.56, 0.38], [0.18, 0.84, 0.36], [0.48, 1.14, 0.26]], ecc: steady(0, 1.06, 5) },
+    curl: { con: [[0, 0.54, 0.36], [0.18, 0.80, 0.36], [0.46, 1.14, 0.28]], ecc: steady(0, 1.06, 5) },
+    /* up: heaviest at the bottom, where the trunk is flattest, so it starts slowly and the hips finish */
+    rumano: { con: [[0, 0.5, 0.26], [0.2, 0.84, 0.44], [0.5, 1.08, 0.30]], ecc: [[0.02, 0.62, 0.32], [0.26, 0.92, 0.42], [0.54, 1.14, 0.26]] },
+    gemelo: { con: [[0, 0.58, 0.42], [0.2, 0.84, 0.34], [0.5, 1.12, 0.24]], ecc: steady(0, 1.08, 4) },
+    tibial: { con: [[0, 0.64, 0.44], [0.24, 0.92, 0.36], [0.56, 1.16, 0.20]], ecc: steady(0, 1.08, 4) }
+  };
+  const moveOf = (tempo) => MOVES[tempo.move] || MOVES.base;
+  function covered(stroke, u) {   // share of the stroke done at u
+    let s = 0; for (let i = 0; i < stroke.length; i++) { const q = stroke[i]; s += q[2] * smoother((u - q[0]) / (q[1] - q[0])); } return s;
+  }
+  function pace(stroke, u) {      // its derivative
+    let v = 0; for (let i = 0; i < stroke.length; i++) { const q = stroke[i], w = q[1] - q[0], x = (u - q[0]) / w; if (x > 0 && x < 1) v += q[2] * 30 * x * x * (1 - x) * (1 - x) / w; } return v;
+  }
+
+  /* Time (0..1 of the cycle) → phase, u (0..1 within the phase), s, and v, its speed (units of s per second at normal speed). */
   function timeline(t, tempo) {
-    const T = tempo.con + tempo.hold + tempo.ecc + tempo.stretch;
-    let x = (((t % 1) + 1) % 1) * T;
-    const ease = (u) => 0.5 - 0.5 * Math.cos(Math.PI * clamp01(u));
-    if (x < tempo.con) return { phase: 'con', u: x / tempo.con, s: ease(x / tempo.con) };
-    x -= tempo.con;
-    if (x < tempo.hold) return { phase: 'hold', u: x / tempo.hold, s: 1 };
-    x -= tempo.hold;
-    if (x < tempo.ecc) return { phase: 'ecc', u: x / tempo.ecc, s: 1 - ease(x / tempo.ecc) };
-    x -= tempo.ecc;
-    return { phase: 'stretch', u: x / tempo.stretch, s: 0 };
+    const con = tempo.con, hold = con + tempo.hold, ecc = hold + tempo.ecc, T = ecc + tempo.stretch, x = (((t % 1) + 1) % 1) * T, M = moveOf(tempo);
+    /* the way back of the previous rep may still be settling when this one begins */
+    let s = covered(M.con, x / con) - covered(M.ecc, (x - hold) / tempo.ecc) + 1 - covered(M.ecc, (x + T - hold) / tempo.ecc);
+    s = s < 1e-9 ? 0 : s > 1 - 1e-9 ? 1 : s;
+    const v = pace(M.con, x / con) / con - (pace(M.ecc, (x - hold) / tempo.ecc) + pace(M.ecc, (x + T - hold) / tempo.ecc)) / tempo.ecc;
+    if (x < con) return { phase: 'con', u: x / con, s, v };
+    if (x < hold) return { phase: 'hold', u: (x - con) / tempo.hold, s, v };
+    if (x < ecc) return { phase: 'ecc', u: (x - hold) / tempo.ecc, s, v };
+    return { phase: 'stretch', u: (x - ecc) / tempo.stretch, s, v };
   }
 
   root.KIN = {
     BODY, section, torsoRadius, pushOut, backSurf, frontSurf, frame, toWorld, dirWorld, toLocal,
-    solveElbow, gleno, depression, scapula, prepare, pose, timeline,
-    v: { add, sub, mul, dot, cross, len, norm, lerp, lerp3, clamp01, smooth, deg, rad }
+    solveElbow, gleno, depression, retraction, scapula, prepare, pose, timeline, MOVES,
+    v: { add, sub, mul, dot, cross, len, norm, lerp, lerp3, clamp01, smooth, smoother, deg, rad }
   };
 })(typeof window !== 'undefined' ? window : globalThis);

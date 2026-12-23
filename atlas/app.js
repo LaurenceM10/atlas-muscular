@@ -1,14 +1,42 @@
-/* Atlas Muscular — 3D rendering, muscles and side panel. */
+/* Atlas Muscular — 3D rendering, muscles and side panel.
+
+   Order of this file: panel → controls → scene, lights, materials → body → machines (BUILD) → hands → muscles (shader, shapes, leg
+   muscles, recipes) → poses → colours → camera → labels → interaction → loop → window.ATLAS. engine.js holds the generic machinery,
+   hands.js the grips, figure.js the look of the skin, ui.js the rest of the interface (index, chart, tabs, phone layout, keyboard)
+   through window.ATLAS_UI (see CONTROLS).
+
+   How a frame is made
+   - Everything on stage is a function of s (0..1, see K.pose and K.timeline). For the exercise on stage, a "rig" (rigOf) keeps
+     POSES + 1 solved samples of s: matrices of the figure's bones and the machine's moving parts, vertices of every muscle, label
+     anchors and HUD angles. applyPose(s) blends the two nearest samples; for muscles the GPU does it (uMix). Samples are solved when
+     first needed (solvePose) and the rest in spare time, so nothing stalls and there is no loading step.
+   - So poses, muscle shapes and machine update() must depend on s only. Motion that does not (breathing, a nod) goes through
+     ATLAS.breath, applied in the shaders of skin, eyes, hands and muscles alike (engine.js, LIVE_GLSL).
+   - All muscles of an exercise are one mesh, drawn after the skin so that their borders can fade into it. What each looks like is LOOK[key],
+     written by paint() and by activation.js (length, bulge, moving bands, focus), and sent to the shader as uMus: 5 vec4 per muscle, see MUSCLE_VERT.
+   - Machines are written in BUILD as many plain meshes and fused by engine.js; see the note there before adding parts.
+   - Machines, leg muscles and rigs are made the first time an exercise is shown. */
 (function () {
   'use strict';
-  const K = window.KIN, D = window.ATLAS_DATA, V = K.v, BODY = K.BODY;
+  const K = window.KIN, D = window.ATLAS_DATA, V = K.v, BODY = K.BODY, E = window.ATLAS_ENGINE;
   const $ = (s, r) => (r || document).querySelector(s);
   const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
 
+  /* Modules loaded after this file add behaviour through window.ATLAS.on(event, fn):
+       stage(EX)          an exercise was put on stage (also called at once on registration)
+       frame(dt, tl)      every tick of the loop (up to 60 a second), before deciding whether to draw
+       pose(p, ctx)       after the body, machine and muscles took pose p (see K.pose); costs a fresh K.pose per picture, so only use it if needed
+       select(key, fromPanel)   the user, or a change of exercise, picked a muscle; key = null when a tap hit none
+       paint(live)        after the muscle colours were set, before they reach the shader: may change ATLAS.look[key]
+       draw(tl)           after the picture was rendered and the labels placed
+       sig()              returns a string or number; when it changes, the picture is drawn again (at most 30 times a second) */
+  const HOOKS = { stage: [], frame: [], pose: [], paint: [], draw: [], sig: [], select: [] };
+  const run = (name, a, b) => { const h = HOOKS[name]; for (let i = 0; i < h.length; i++) h[i](a, b); };
+
   /* Active exercise. Everything that depends on it is recomputed in loadExercise. */
-  let exKey, EX, prep, TEMPO, T_TOTAL;
+  let exKey, EX, prep, TEMPO, T_TOTAL, effort;
   function loadExercise(key) {
-    exKey = key; EX = D.exercises[key]; prep = K.prepare(EX.kin); TEMPO = EX.tempo;
+    exKey = key; EX = D.exercises[key]; prep = K.prepare(EX.kin); TEMPO = EX.tempo; effort = window.EFFORT.model(EX, prep);
     T_TOTAL = TEMPO.con + TEMPO.hold + TEMPO.ecc + TEMPO.stretch;
   }
   /* The URL may carry #exercise, or #contact-exercise for the contact sheet. */
@@ -21,26 +49,14 @@
     yaw: Math.PI - 0.5, yawTo: Math.PI - 0.5, pitch: 0.12, pitchTo: 0.12, zoom: 1
   };
 
-  /* ---------- effort within the rep (a model, not EMG) ---------- */
-  /* effortFlip: in a squat the first half of the loop (s rising) is the descent, so the hard push comes second. */
-  function drive(tl) {
-    const push = EX.effortFlip ? 'ecc' : 'con', lower = EX.effortFlip ? 'con' : 'ecc';
-    if (tl.phase === push) return 0.8 + 0.2 * Math.sin(Math.PI * tl.u);
-    if (tl.phase === 'hold') return 0.92;
-    if (tl.phase === lower) return 0.62;
-    return 0.28;
-  }
-  function intensity(profile, tl) {
-    const d = drive(tl), s = tl.s;
-    switch (profile) {
-      case 'pull': return d;
-      case 'end': return d * (0.45 + 0.55 * s);
-      case 'flex': return d * (0.55 + 0.45 * Math.pow(s, 0.6));
-      case 'start': return d * (1 - 0.6 * s);
-      case 'const': return tl.phase === 'stretch' ? 0.55 : 0.7;
-      default: return 0;
-    }
-  }
+  /* People who ask for less motion get a still picture, part-way through the effort, and the play button. */
+  const CALM = !!window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const startT = () => (CALM ? 0.7 * TEMPO.con / T_TOTAL : 0);
+  if (CALM) state.playing = false;
+
+  /* ---------- effort within the rep: an estimate from the forces on each joint, not EMG. See effort.js ---------- */
+  const drive = (tl) => window.EFFORT.drive(effort, tl);                             // the whole rep, 0..1
+  const intensity = (profile, tl) => window.EFFORT.intensity(effort, profile, tl);   // one muscle (EX.muscles[key].profile), 0..1
   const live = {};   // key → smoothed effort
   Object.keys(D.muscles).forEach((k) => { live[k] = 0; });
 
@@ -58,19 +74,38 @@
     return wrap;
   }
 
-  function renderNav() {
-    const nav = $('#exnav'); nav.textContent = '';
-    let area = '';
-    Object.keys(D.exercises).forEach((k) => {
-      const x = D.exercises[k];
-      if (x.area !== area) { area = x.area; nav.appendChild(el('span', 'area', area)); }
-      const b = el('button', 'ex', x.name + ' · ' + x.variant.toLowerCase()); b.type = 'button'; b.dataset.key = k;
-      b.addEventListener('click', () => setExercise(k));
-      nav.appendChild(b);
-    });
+  /* Cues that belong to one moment of the repetition. Matched by how the text starts, so a cue that is rewritten simply loses its mark.
+     The names are those of the loop (K.timeline): in a squat 'con' is the way down. 'pre' = before starting,
+     'all' = the whole repetition. */
+  const CUE_PHASE = {
+    'jalon-abierto': { 'Empieza bajando': 'con', 'Lleva los codos': 'con', 'Barra a la parte': 'hold', 'Sube frenando': 'ecc' },
+    'remo-abierto': { 'Empieza juntando': 'con', 'Lleva los codos': 'con', 'Barra a la parte': 'hold', 'Vuelve frenando': 'ecc' },
+    'sentadilla-hack': { 'Espalda y cadera': 'all', 'Baja frenando': 'con', 'Rodillas en la misma': 'all', 'Empuja con todo': 'ecc' },
+    'sentadilla-hack-profunda': { 'Baja hasta donde': 'con', 'Talones siempre': 'all', 'Frena abajo': 'hold', 'Usa menos peso': 'pre' },
+    'extension-rodilla': { 'Alinea la rodilla': 'pre', 'Reclina el respaldo': 'pre', 'Estira hasta casi': 'con', 'Baja frenando': 'ecc' },
+    'curl-femoral-sentado': { 'Alinea la rodilla': 'pre', 'Empieza con las piernas': 'stretch', 'Lleva los talones': 'con', 'Vuelve frenando': 'ecc' },
+    'peso-muerto-rumano': { 'Lleva la cadera': 'con', 'Barra pegada': 'all', 'Rodillas algo': 'all' },
+    'elevacion-talones': { 'Baja el talón': 'stretch', 'Rodillas estiradas': 'all', 'Sube todo': 'con', 'Baja frenando': 'ecc' },
+    'elevacion-puntas': { 'Cuanto más lejos': 'pre', 'Sube las puntas': 'con', 'No dobles': 'all', 'Baja frenando': 'ecc' }
+  };
+  const PHASES = ['con', 'hold', 'ecc', 'stretch'];
+  function cuePhase(c) {
+    if (c && c.phase) return c.phase;
+    const table = CUE_PHASE[exKey] || {}, text = typeof c === 'string' ? c : c.text || '', hit = Object.keys(table).find((start) => text.startsWith(start));
+    return hit ? table[hit] : '';
   }
+  /* A text from the data in any of the shapes it may come in: 'text', ['title', 'text'] or { title, text, src }. */
+  function entry(tag, cls, x) {
+    const li = el(tag, cls), parts = typeof x === 'string' ? [x] : Array.isArray(x) ? x : Object.keys(x).filter((k) => typeof x[k] === 'string' && k !== 'phase').map((k) => x[k]);
+    if (parts.length > 1) li.appendChild(el('strong', null, parts[0]));
+    parts.slice(parts.length > 1 ? 1 : 0).forEach((t) => li.appendChild(el('span', null, t)));
+    if (x && x.src) li.appendChild(srcLinks([].concat(x.src)));
+    return li;
+  }
+
   function renderPanel() {
-    ['#ex-actions', '#muscle-list', '#cues', '#findings', '#sources'].forEach((q) => { $(q).textContent = ''; });
+    $('#muscle-list').after($('#detail'));   // out of the list before it is emptied
+    ['#ex-actions', '#muscle-list', '#cues', '#errors', '#feel', '#findings', '#sources'].forEach((q) => { $(q).textContent = ''; });
     Object.keys(rows).forEach((k) => { delete rows[k]; });
     $('#ex-name').textContent = EX.name;
     $('#ex-variant').textContent = EX.variant;
@@ -82,37 +117,42 @@
     [3, 2, 1, 0].forEach((tier) => {
       const keys = Object.keys(EX.muscles).filter((k) => EX.muscles[k].tier === tier);
       if (!keys.length) return;
-      const head = el('div', 'tier-head');
-      head.appendChild(el('span', 'swatch t' + tier));
+      const head = el('h2', 'tier-head t' + tier);
       head.appendChild(el('span', 'tier-name', D.tiers[tier].label));
       if (D.tiers[tier].hint) head.appendChild(el('span', 'tier-hint', D.tiers[tier].hint));
       list.appendChild(head);
       keys.forEach((k) => {
         const m = D.muscles[k];
-        const b = el('button', 'mrow'); b.type = 'button'; b.dataset.key = k; b.id = 'row-' + k;
+        const b = el('button', 'mrow t' + tier); b.type = 'button'; b.dataset.key = k; b.id = 'row-' + k; b.setAttribute('aria-expanded', 'false'); b.setAttribute('aria-controls', 'detail');
         const txt = el('span', 'mtxt');
         txt.appendChild(el('span', 'mname', m.name));
         txt.appendChild(el('span', 'mlatin', m.latin));
         b.appendChild(txt);
-        const bar = el('span', 'mbar'); const fill = el('span', 'mfill t' + tier); bar.appendChild(fill); b.appendChild(bar);
+        const bar = el('span', 'mbar'); const fill = el('span', 'mfill t' + tier); bar.appendChild(fill); if (tier) b.appendChild(bar);
         b.addEventListener('click', () => select(k, true));
         list.appendChild(b);
         rows[k] = { btn: b, fill };
       });
     });
 
-    const cues = $('#cues');
-    EX.cues.forEach((c) => cues.appendChild(el('li', null, c)));
+    const cues = $('#cues'), when = { con: EX.segs[0], hold: EX.segs[1], ecc: EX.segs[2], stretch: EX.segs[3], pre: 'Antes', all: 'Siempre', '': '' };
+    EX.cues.forEach((c) => {
+      const li = entry('li', 'cue', c), ph = cuePhase(c); li.dataset.phase = ph;
+      li.prepend(el('span', 'when', when[ph])); cues.appendChild(li);
+    });
+    [['#errors', EX.errors, 'li'], ['#feel', EX.feel, 'p']].forEach(([q, x, tag]) => {
+      const box = $(q), list2 = x == null ? [] : Array.isArray(x) ? x : [x];
+      list2.forEach((t) => box.appendChild(entry(tag, null, t))); box.parentNode.hidden = !list2.length;
+    });
 
     const fx = $('#findings');
     EX.findings.forEach((f) => {
-      const c = el('article', 'finding');
-      const h = el('div', 'fhead');
-      h.appendChild(el('h3', null, f.title));
+      const c = el('details', 'finding'), h = el('summary');
+      h.appendChild(el('span', 'ftitle', f.title));
       h.appendChild(el('span', 'level ' + f.level, D.levels[f.level]));
       c.appendChild(h);
-      c.appendChild(el('p', null, f.body));
-      c.appendChild(srcLinks(f.src));
+      const body = el('div', 'fbody'); body.appendChild(el('p', null, f.body)); body.appendChild(srcLinks(f.src));
+      c.appendChild(body);
       fx.appendChild(c);
     });
     $('#caveat').textContent = EX.caveat;
@@ -127,23 +167,23 @@
       li.appendChild(a); li.appendChild(el('span', 'swhat', s.what));
       sl.appendChild(li);
     });
+    $('#src-count').textContent = sl.children.length;
 
-    const [c, h, e, st] = [TEMPO.con, TEMPO.hold, TEMPO.ecc, TEMPO.stretch];
-    $('#seg-con').style.flexGrow = c; $('#seg-hold').style.flexGrow = h;
-    $('#seg-ecc').style.flexGrow = e; $('#seg-stretch').style.flexGrow = st;
-    const f1 = (x) => x.toFixed(1).replace('.', ',');
-    const tw = EX.tempoWords;
-    $('#tempo-note').textContent = 'Ritmo de la animación: ' + f1(c) + ' s de ' + tw[0] + ', ' + f1(h) + ' s de ' + tw[1] + ', ' + f1(e) + ' s de ' + tw[2] + '.';
-    ['con', 'hold', 'ecc', 'stretch'].forEach((n, i) => { $('#seg-' + n).textContent = EX.segs[i]; });
+    const f1 = (x) => x.toFixed(1).replace('.', ','), tw = EX.tempoWords;
+    $('#tempo-note').textContent = 'Ritmo de la animación: ' + f1(TEMPO.con) + ' s de ' + tw[0] + ', ' + f1(TEMPO.hold) + ' s de ' + tw[1] + ', ' + f1(TEMPO.ecc) + ' s de ' + tw[2] + '.';
   }
 
+  const tell = (name, detail) => document.dispatchEvent(new CustomEvent('atlas:' + name, { detail }));
+  /* fromPanel: true when chosen in the list, which must not scroll by itself; 'chart' when chosen in the chart. */
   function select(key, fromPanel) {
     state.selected = key;
-    const m = D.muscles[key], x = EX.muscles[key];
-    Object.keys(rows).forEach((k) => rows[k].btn.classList.toggle('on', k === key));
-    const chip = $('#d-tier'); chip.textContent = D.tiers[x.tier].label; chip.className = 'tierchip t' + x.tier;
-    $('#d-name').textContent = m.name;
-    $('#d-latin').textContent = m.latin;
+    const m = D.muscles[key], x = EX.muscles[key], d = $('#detail');
+    Object.keys(rows).forEach((k) => { rows[k].btn.classList.toggle('on', k === key); rows[k].btn.setAttribute('aria-expanded', k === key ? 'true' : 'false'); });
+    if (rows[key]) {   // the details open under the row, which stays under the finger although the previous ones close above it
+      const b = rows[key].btn, y = b.getBoundingClientRect().top; b.after(d);
+      if (fromPanel === true) { const p = $('#panel'), dy = b.getBoundingClientRect().top - y; if (p.scrollHeight > p.clientHeight + 4) p.scrollTop += dy; else if (dy) window.scrollBy(0, dy); }
+    }
+    d.className = 'detail t' + x.tier;
     $('#d-origin').textContent = m.origin;
     $('#d-insertion').textContent = m.insertion;
     $('#d-does').textContent = x.does;
@@ -151,12 +191,11 @@
     const ds = $('#d-src'); ds.textContent = '';
     if (x.src && x.src.length) { const l = srcLinks(x.src); while (l.firstChild) ds.appendChild(l.firstChild); }
     ds.hidden = !(x.src && x.src.length);
+    const cap = $('#caption'); cap.className = 'caption t' + x.tier; $('#cap-name').textContent = m.name; $('#cap-tier').textContent = D.tiers[x.tier].label; $('#cap-does').textContent = x.does;
     if (m.deep && !state.deep) setDeep(true);
-    if (!fromPanel) {
-      /* When picked on the figure, the muscle card must scroll into view. */
-      const p = $('#panel'), d = $('#detail');
-      if (p.scrollHeight > p.clientHeight + 4) p.scrollTop = Math.max(0, d.offsetTop - p.offsetTop - 12);
-    }
+    else if (state.deep && /^trap[LMU]$/.test(key)) setDeep(false);   // the deep layer hides the trapezius
+    tell('select', { key, from: fromPanel === true ? 'list' : fromPanel || 'figure' });
+    run('select', key, fromPanel);
   }
 
   function setDeep(on) {
@@ -170,21 +209,20 @@
     loadExercise(key);
     Object.keys(live).forEach((k) => { live[k] = 0; });
     renderPanel();
-    select(EX.muscles[state.selected] ? state.selected : EX.defaultMuscle, true);
-    document.querySelectorAll('#exnav .ex').forEach((b) => {
-      const on = b.dataset.key === key; b.classList.toggle('on', on);
-      if (on) { b.setAttribute('aria-current', 'page'); const n = b.parentNode; n.scrollLeft = b.offsetLeft - n.offsetLeft - 24; } else b.removeAttribute('aria-current');
-    });
-    state.t = 0;
+    select(EX.muscles[state.selected] && EX.muscles[state.selected].tier > 1 ? state.selected : EX.defaultMuscle, true);
+    const layered = Object.keys(EX.muscles).some((k) => D.muscles[k].deep); $('#btn-deep').hidden = !layered; if (!layered) setDeep(false);
+    state.t = startT();
+    tell('exercise', { key });
   }
-  function setExercise(key) {
+  function setExercise(key, fromUrl) {
     if (!D.exercises[key] || key === exKey) return;
     showExercise(key);
     if (stageExercise) stageExercise();
+    if (fromUrl) return;
     try { if (location.hash.slice(1).replace(/^contact-?/, '') !== key) location.hash = (state.contact ? 'contact-' : '') + key; } catch (err) { /* no access to the URL */ }
   }
-  renderNav();
   showExercise(exKey);
+  window.addEventListener('hashchange', () => { const k = location.hash.slice(1).replace(/^contact-?/, ''); if (!k || D.exercises[k]) setExercise(k || D.defaultExercise, true); });
 
   /* ======================= CONTROLS ======================= */
   const scrub = $('#scrub'), playBtn = $('#btn-play');
@@ -192,29 +230,42 @@
     state.playing = p;
     playBtn.setAttribute('aria-label', p ? 'Pausar' : 'Reproducir');
     playBtn.classList.toggle('paused', !p);
+    tell('playing', { playing: p });
   }
   setPlaying(state.playing);
   playBtn.addEventListener('click', () => setPlaying(!state.playing));
-  scrub.addEventListener('input', () => { setPlaying(false); state.t = scrub.value / 1000; });
+  const seekTo = (t) => { setPlaying(false); state.t = Math.max(0, Math.min(0.9999, t)); scrub.shown = scrub.value = Math.round(state.t * 1000); };
+  scrub.addEventListener('input', () => seekTo(scrub.value / 1000));
   document.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => {
     state.speed = parseFloat(b.dataset.speed);
     document.querySelectorAll('[data-speed]').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
   }));
-  const VIEWS = { back: [Math.PI, 0.1], q: [Math.PI - 0.5, 0.12], side: [Math.PI / 2, 0.06], front: [0, 0.08] };
-  document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => {
-    const v = VIEWS[b.dataset.view];
-    let d = v[0] - state.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
-    state.yawTo = state.yaw + d; state.pitchTo = v[1];
-    document.querySelectorAll('[data-view]').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
-  }));
+  const VIEWS = { back: [Math.PI, 0.1], q: null, side: [Math.PI / 2, 0.06], front: [0, 0.08] };   // q: the view the exercise is best seen from
+  const viewButtons = [...document.querySelectorAll('[data-view]')];
+  const markView = (name) => viewButtons.forEach((x) => x.setAttribute('aria-pressed', x.dataset.view === name ? 'true' : 'false'));
+  const turnTo = (yaw, pitch) => { const d = yaw - state.yaw; state.yawTo = state.yaw + Math.atan2(Math.sin(d), Math.cos(d)); state.pitchTo = pitch; };
+  function setView(name) {
+    const v = VIEWS[name] || [EX.view.yaw != null ? EX.view.yaw : Math.PI - 0.5, EX.view.pitch || 0.12];
+    turnTo(v[0], v[1]); markView(name);
+  }
+  viewButtons.forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
   $('#btn-labels').addEventListener('click', (e) => {
     state.labels = !state.labels; e.currentTarget.setAttribute('aria-pressed', state.labels ? 'true' : 'false');
   });
   $('#btn-deep').addEventListener('click', () => setDeep(!state.deep));
 
+  /* What atlas/ui.js (index of exercises, chart, keyboard, phone layout) needs. It exists even without 3D. Events on document:
+     atlas:exercise {key}, atlas:select {key, from: 'list' | 'chart' | 'figure'}, atlas:playing {playing}. */
+  const UI = window.ATLAS_UI = {
+    D, K, state, el, $, CALM, PHASES, select, setExercise, setPlaying, seekTo, setView,
+    get EX() { return EX; }, get key() { return exKey; }, get tempo() { return TEMPO; }, get period() { return T_TOTAL; },
+    /* The model's effort (0..1) of a muscle at moment t (0..1) of the loop. Must make the same call as frameTick. */
+    effortAt: (key, t) => intensity(EX.muscles[key].profile, K.timeline(t, TEMPO))
+  };
+
   /* ======================= 3D ======================= */
   const stage = $('#stage'), canvas = $('#gl');
-  if (!window.THREE) { stage.classList.add('nogl'); return; }
+  if (!window.THREE || !E) { stage.classList.add('nogl'); return; }
   const THREE = window.THREE;
   let renderer;
   try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' }); }
@@ -228,70 +279,58 @@
   scene.add(camera);
   const TARGET = new THREE.Vector3(EX.view.target[0], EX.view.target[1], EX.view.target[2]);
   let VIEW = EX.view;
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x7d8690, 0.22));
-  const key = new THREE.DirectionalLight(0xffffff, 0.42); key.position.set(-1.4, 1.8, 1.2); camera.add(key);
+  /* Three lights, as in a portrait: a broad key from the camera's left, the room's own light as the fill, and a rim from behind on the
+     right. Key and rim move with the camera, so that the relief reads from any side. */
+  scene.add(new THREE.HemisphereLight(0xf6f9ff, 0x8c837b, 0.13));
+  const key = new THREE.DirectionalLight(0xfffaf3, 0.60); key.position.set(-2.6, 1.7, 0.35); camera.add(key);
   /* Fixed overhead light, like a gym's: this is the one that casts shadows. */
   renderer.shadowMap.enabled = true; renderer.shadowMap.autoUpdate = false;   // redrawn only when the pose changes
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  const sun = new THREE.DirectionalLight(0xfff5e8, 0.62); sun.position.set(-0.9, 5.0, 0.7);
+  const sun = new THREE.DirectionalLight(0xfff5e8, 0.60); sun.position.set(-0.9, 5.0, 0.7);
   sun.target.position.set(0, 0.8, 0.25); scene.add(sun); scene.add(sun.target);
   sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024);
   (function (sc) { sc.left = -1.5; sc.right = 1.5; sc.top = 1.7; sc.bottom = -1.7; sc.near = 0.5; sc.far = 9; })(sun.shadow.camera);
   sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.02; sun.shadow.radius = 3;
   scene.add(key.target); key.target.position.copy(TARGET);
-  const rim = new THREE.DirectionalLight(0xdfe8f2, 0.38); rim.position.set(2.2, 1.2, -5); camera.add(rim);
+  const rim = new THREE.DirectionalLight(0xe4edf8, 0.85); rim.position.set(3.4, 1.5, -5.4); camera.add(rim);
   scene.add(rim.target); rim.target.position.copy(TARGET);
 
-  /* Studio environment (gradient sky and three light panels) so materials have something to reflect. */
-  (function buildEnvironment() {
-    const es = new THREE.Scene(), sg = new THREE.SphereGeometry(12, 32, 16);
+  /* Studio environment, for reflections and as the fill light: a dim room with a large soft box overhead, a tall strip on each side and a
+     broad one behind. The dark gaps between them are what makes chrome look like chrome. */
+  function buildEnvironment() {
+    const es = new THREE.Scene(), sg = new THREE.SphereGeometry(12, 32, 24);
     const P = sg.attributes.position, cl = new Float32Array(P.count * 3);
     for (let i = 0; i < P.count; i++) {
-      const t = P.getY(i) / 12, up = Math.max(0, t), dn = Math.max(0, -t);
-      cl[i * 3] = 0.52 + 0.55 * up - 0.36 * dn; cl[i * 3 + 1] = 0.54 + 0.55 * up - 0.38 * dn; cl[i * 3 + 2] = 0.57 + 0.56 * up - 0.41 * dn;
+      const t = P.getY(i) / 12, up = Math.max(0, t), dn = Math.min(1, Math.max(0, -t * 2.2)), k = 0.40 + 0.34 * up;
+      cl[i * 3] = k * (1 - dn) + 0.30 * dn; cl[i * 3 + 1] = k * 1.02 * (1 - dn) + 0.295 * dn; cl[i * 3 + 2] = k * 1.06 * (1 - dn) + 0.285 * dn;
     }
     sg.setAttribute('color', new THREE.BufferAttribute(cl, 3));
     es.add(new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
-    const panel = (w, h, x, y, z, k) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(k, k, k * 1.03), side: THREE.DoubleSide }));
+    const panel = (w, h, x, y, z, k, warm) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(k * (1 + 0.04 * warm), k, k * (1 - 0.06 * warm)), side: THREE.DoubleSide }));
       m.position.set(x, y, z); m.lookAt(0, 1, 0); es.add(m);
     };
-    panel(7, 4, -5, 6, -7, 5); panel(5, 5, 7, 4, 3, 3.2); panel(6, 6, 0, 10, 2, 2.4);
-    try { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(es, 0.035).texture; pm.dispose(); } catch (err) { /* no environment: the direct lights remain */ }
-  })();
+    panel(7, 5, 0, 9.5, 1, 4.2, 1); panel(2.2, 7, -8.5, 3.6, 3.5, 5.0, 1); panel(1.6, 7, 8.8, 3.4, 1.5, 4.2, -1); panel(5, 2.6, 3.5, 5, -8.5, 4.2, -1); panel(2, 5, -5.5, 3.4, -7.4, 3.4, 0);
+    try { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(es, 0.02).texture; pm.dispose(); } catch (err) { /* no environment: the direct lights remain */ }
+  }
+  buildEnvironment();
 
   const col = (hex) => new THREE.Color(hex).convertSRGBToLinear();
   const v3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
-  const YAX = new THREE.Vector3(0, 1, 0);
 
   /* Skin: matte, with a warm rim on silhouettes that mimics light passing through skin. */
   function skinShader(shader) {
     shader.fragmentShader = shader.fragmentShader.replace('#include <tonemapping_fragment>',
       'float skRim = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.6);\ngl_FragColor.rgb += vec3(0.36, 0.17, 0.11) * skRim * 0.3;\n#include <tonemapping_fragment>');
   }
+  /* The figure (skin, eyes, hands, muscles) shares these: the trunk's frame and the live motion on top of the baked pose. */
+  const LIVE = { uBreath: { value: new THREE.Vector4(0, 0, 0, 0) }, uTorso: { value: new THREE.Matrix4() }, uTorsoInv: { value: new THREE.Matrix4() } };
   const shellMat = new THREE.MeshStandardMaterial({ color: col(0xCEC4BA), roughness: 0.6, metalness: 0, envMapIntensity: 0.34 });
   shellMat.onBeforeCompile = skinShader;
-  const handMat = new THREE.MeshStandardMaterial({ color: col(0xCEC4BA), roughness: 0.6, metalness: 0, envMapIntensity: 0.34, side: THREE.DoubleSide });
-  handMat.onBeforeCompile = skinShader;
-  const frameMat = new THREE.MeshStandardMaterial({ color: col(0x66727E), roughness: 0.5, metalness: 0.35, envMapIntensity: 0.7, transparent: true });
-  const padMat = new THREE.MeshStandardMaterial({ color: col(0x2E363F), roughness: 0.62, metalness: 0, envMapIntensity: 0.6, transparent: true });
-  const steelMat = new THREE.MeshStandardMaterial({ color: col(0xC9D1D9), roughness: 0.2, metalness: 0.95, envMapIntensity: 1.25 });
-  const cableMat = new THREE.MeshStandardMaterial({ color: col(0x2C343C), roughness: 0.6, metalness: 0.3 });
-  const plateMat = new THREE.MeshStandardMaterial({ color: col(0x4B5661), roughness: 0.6, metalness: 0.3, transparent: true });
-  const rodMat = new THREE.MeshStandardMaterial({ color: col(0xC9D1D9), roughness: 0.2, metalness: 0.95, envMapIntensity: 1.25, transparent: true });
-  const ghosts = [];
-  const fadeMats = [frameMat, padMat, plateMat, rodMat];
+  const GYM = window.ATLAS_GYM(THREE, K);   // finishes and parts of the machines, floor
+  const ghosts = [], fadeMats = [];         // see-through machine materials, see setCamera
 
-  let PARENT = scene;   // where the pieces made by limb, ball, box and loft are attached
-  function limb(rA, rB, mat) {
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(rB, rA, 1, 22, 1, false), mat || shellMat);
-    PARENT.add(m); return m;
-  }
-  function place(mesh, a, b) {
-    const A = v3(a), d = v3(b).sub(A), L = d.length();
-    mesh.position.copy(A).addScaledVector(d, 0.5); mesh.scale.set(1, L, 1);
-    mesh.quaternion.setFromUnitVectors(YAX, d.normalize());
-  }
+  let PARENT = scene;   // where the pieces made by ball and loft are attached
   /* Elliptical-section tube along Y (0..1). secs = [t, rx, rz, ox, oz], in metres. */
   function loftGeo(secs, radial, rings) {
     const C = radial || 22, R = rings || 22, pos = new Float32Array(R * C * 3), idx = [];
@@ -382,16 +421,15 @@
     const m = new THREE.Mesh(new THREE.SphereGeometry(r, 22, 16), mat || shellMat);
     (parent || PARENT).add(m); return m;
   }
-  function box(w, h, d, x, y, z, mat) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); PARENT.add(m); return m;
-  }
 
   /* ---------- body: skinned human mesh (derived from MakeHuman, CC0) ---------- */
-  const AB = window.ATLAS_BODY, MJ = AB.meta.joints, SEGS = AB.meta.segs.concat(['toeL', 'toeR']), SI = {};   // the toes get their own bones, so they can stay flat while the heel lifts
+  const AB = window.ATLAS_BODY, MJ = AB.meta.joints, SEGS = AB.meta.segs.concat(['toeL', 'toeR', 'gripL', 'gripR']), SI = {};   // the toes get their own bones, so they can stay flat while the heel lifts; the grips carry the hands
   SEGS.forEach((n, i) => { SI[n] = i; });
   const unb64 = (str, T) => { const bin = atob(str), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return new T(u8.buffer); };
-  const bones = SEGS.map(() => { const b = new THREE.Bone(); b.matrixAutoUpdate = false; return b; });
+  const bones = SEGS.map(() => { const b = new THREE.Bone(); b.matrixAutoUpdate = false; return b; });   // what is on screen
+  const JM = SEGS.map(() => new THREE.Matrix4());   // the pose being solved, which may not be the one on screen
   function eyeShader(shader) {
+    E.live(shader, LIVE, E.TRUNK_OF_SKIN);
     shader.uniforms.uEye = { value: new THREE.Vector3(MJ.eyeL[0], MJ.eyeL[1], MJ.eyeL[2]) };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', 'varying vec3 vHp;\n#include <common>')
@@ -401,17 +439,19 @@
       .replace('#include <color_fragment>', [
         '#include <color_fragment>',
         'vec3 ed = normalize(vec3(abs(vHp.x) - uEye.x, vHp.y - uEye.y, vHp.z - uEye.z));',
-        'float eIris = smoothstep(0.80, 0.84, ed.z), ePup = smoothstep(0.955, 0.97, ed.z);',
-        'diffuseColor.rgb = mix(vec3(0.84, 0.83, 0.80), vec3(0.15, 0.09, 0.05) * (0.7 + 0.6 * ed.z), eIris);',
+        'float eIris = smoothstep(0.80, 0.84, ed.z), ePup = smoothstep(0.968, 0.980, ed.z);',
+        'diffuseColor.rgb = mix(vec3(0.74, 0.70, 0.66), mix(vec3(0.035, 0.022, 0.014), vec3(0.19, 0.105, 0.05), smoothstep(0.83, 0.93, ed.z)), eIris);',
+        'diffuseColor.rgb *= 1.0 - 0.6 * smoothstep(0.02, 0.42, ed.y);',   // the upper lid's shade
         'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.008), ePup);'
       ].join('\n'));
   }
+  let figure;
   const bodyMesh = (function buildBody() {
     const g = new THREE.BufferGeometry();
     const si8 = unb64(AB.skinIndex, Uint8Array), sw8 = unb64(AB.skinWeight, Uint8Array);
-    const si = new Uint16Array(si8.length), sw = new Float32Array(sw8.length);
+    let si = new Uint16Array(si8.length), sw = new Float32Array(sw8.length);
     for (let i = 0; i < si8.length; i++) { si[i] = si8[i]; sw[i] = sw8[i] / 255; }
-    const P0 = unb64(AB.pos, Float32Array);
+    let P0 = unb64(AB.pos, Float32Array);
     for (let i = 0; i < AB.meta.counts.body; i++) {
       const share = V.smooth((P0[i * 3 + 2] - BODY.ballZ + 0.014) / 0.028); if (!share) continue;
       for (let k = 0; k < 4; k++) {
@@ -420,25 +460,28 @@
         break;
       }
     }
-    const iB = unb64(AB.idxBody, Uint16Array), iE = unb64(AB.idxEyes, Uint16Array), idx = new Uint16Array(iB.length + iE.length);
-    idx.set(iB); idx.set(iE, iB.length);
-    g.setAttribute('position', new THREE.BufferAttribute(P0, 3));
+    const iB = unb64(AB.idxBody, Uint16Array), iH = unb64(AB.idxHand, Uint16Array), iE = unb64(AB.idxEyes, Uint16Array);
+    g.setAttribute('position', new THREE.BufferAttribute(P0, 3)); g.setIndex(Array.from(iB).concat(Array.from(iE))); g.computeVertexNormals();
+    /* rounder outline where the mesh is coarse; the hands are left alone, since hands.js moves them */
+    const isHand = new Uint8Array(P0.length / 3), i0 = Array.from(iB).concat(Array.from(iH)); iH.forEach((v) => { isHand[v] = 1; });
+    const R = window.ATLAS_FIGURE.refine({ pos: P0, nrm: g.attributes.normal.array, si, sw, idx: i0 }, 0.0008, (v) => isHand[v] || Math.abs(P0[v * 3]) > 0.45); P0 = R.pos; si = R.si; sw = R.sw;
+    const nS = R.idx.length, idx = new Uint16Array(nS + iE.length); idx.set(R.idx); idx.set(iE, nS);
+    g.setAttribute('position', new THREE.BufferAttribute(P0, 3)); g.setAttribute('normal', new THREE.BufferAttribute(R.nrm, 3));   // the old vertices keep their normal, so the muscles laid on the skin do not change
     g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
     g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
     g.setIndex(new THREE.BufferAttribute(idx, 1));
-    g.addGroup(0, iB.length, 0); g.addGroup(iB.length, iE.length, 1);
-    g.computeVertexNormals();
-    const skin = new THREE.MeshStandardMaterial({ color: col(0xCEC4BA), roughness: 0.6, metalness: 0, envMapIntensity: 0.34, skinning: true });
-    skin.onBeforeCompile = skinShader;
+    g.addGroup(0, nS, 0); g.addGroup(nS, iE.length, 1);
+    const skin = new THREE.MeshStandardMaterial({ color: col(0xC9B6A9), roughness: 0.56, metalness: 0, envMapIntensity: 0.36, skinning: true });
     const eye = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.25, metalness: 0, clearcoat: 0.6, clearcoatRoughness: 0.15, envMapIntensity: 0.6, skinning: true });
     eye.onBeforeCompile = eyeShader;
     const m = new THREE.SkinnedMesh(g, [skin, eye]); m.frustumCulled = false;
     bones.forEach((b) => m.add(b));
     m.bind(new THREE.Skeleton(bones, bones.map(() => new THREE.Matrix4())), new THREE.Matrix4());
+    figure = window.ATLAS_FIGURE.dress(THREE, { geometry: g, from: R.from, material: skin, mesh: m, joints: MJ, bone: (n) => bones[SI[n]], live: (sh) => E.live(sh, LIVE, E.TRUNK_OF_SKIN) });   // the look of the skin: figure.js
     scene.add(m); return m;
   })();
 
-  /* Each bone holds the rigid transform that moves its patch of skin from the rest pose to the current pose. */
+  /* Each matrix is the rigid transform that moves its patch of skin from the rest pose to the pose being solved. */
   const _q = new THREE.Quaternion(), _qs = new THREE.Quaternion(), _qf = new THREE.Quaternion(), _m = new THREE.Matrix4(), _t = new THREE.Vector3();
   function setRigid(m, bo, bx, by, bz, po, px, py, pz) {   // T(po) · [px py pz] · [bx by bz]ᵀ · T(−bo)
     const r = [0, 0, 0, 0, 0, 0, 0, 0, 0], t = [0, 0, 0];
@@ -476,349 +519,82 @@
   function poseLegs(legs) {
     [1, -1].forEach((sd) => {
       const L = legPose(legs, sd);
-      setPivot(bones[SI['thigh' + L.s]].matrix, L.qT, L.hip, L.hipW);
-      setPivot(bones[SI['shin' + L.s]].matrix, L.qS, L.knee, L.kneeW);
-      setPivot(bones[SI['foot' + L.s]].matrix, L.qF, L.ankle, L.ankleW);
-      bones[SI['toe' + L.s]].matrix.copy(bones[SI['foot' + L.s]].matrix);
+      setPivot(JM[SI['thigh' + L.s]], L.qT, L.hip, L.hipW);
+      setPivot(JM[SI['shin' + L.s]], L.qS, L.knee, L.kneeW);
+      setPivot(JM[SI['foot' + L.s]], L.qF, L.ankle, L.ankleW);
+      JM[SI['toe' + L.s]].copy(JM[SI['foot' + L.s]]);
     });
-    for (let i = 0; i < bones.length; i++) bones[i].matrixWorldNeedsUpdate = true;
   }
   /* Legs that move during the rep (squat): world hip, knee and ankle come from the kinematics. */
   function poseLegsLive(legs, flat) {
     [1, -1].forEach((sd) => {
       const s = sd > 0 ? 'L' : 'R', L = legs[sd], hip = MJ['hip' + s], knee = MJ['knee' + s], ankle = MJ['ankle' + s], toe = MJ['toe' + s];
-      _q.setFromUnitVectors(v3(V.norm(V.sub(knee, hip))), v3(V.norm(V.sub(L.K, L.H)))); setPivot(bones[SI['thigh' + s]].matrix, _q, hip, L.H);
-      _q.setFromUnitVectors(v3(V.norm(V.sub(ankle, knee))), v3(V.norm(V.sub(L.A, L.K)))); setPivot(bones[SI['shin' + s]].matrix, _q, knee, L.K);
-      _q.setFromUnitVectors(v3(V.norm(V.sub(toe, ankle))), v3(L.foot)); setPivot(bones[SI['foot' + s]].matrix, _q, ankle, L.A);
-      const tb = bones[SI['toe' + s]].matrix;
-      if (flat) { _q.set(0, 0, 0, 1); setPivot(tb, _q, [ankle[0], AB.meta.floor, BODY.ballZ], L.ball); } else tb.copy(bones[SI['foot' + s]].matrix);
+      _q.setFromUnitVectors(v3(V.norm(V.sub(knee, hip))), v3(V.norm(V.sub(L.K, L.H)))); setPivot(JM[SI['thigh' + s]], _q, hip, L.H);
+      _q.setFromUnitVectors(v3(V.norm(V.sub(ankle, knee))), v3(V.norm(V.sub(L.A, L.K)))); setPivot(JM[SI['shin' + s]], _q, knee, L.K);
+      _q.setFromUnitVectors(v3(V.norm(V.sub(toe, ankle))), v3(L.foot)); setPivot(JM[SI['foot' + s]], _q, ankle, L.A);
+      const tb = JM[SI['toe' + s]];
+      if (flat || L.toePitch != null) { _q.set(Math.sin((L.toePitch || 0) / 2), 0, 0, Math.cos((L.toePitch || 0) / 2)); setPivot(tb, _q, [ankle[0], AB.meta.floor, BODY.ballZ], L.ball); } else tb.copy(JM[SI['foot' + s]]);
     });
   }
   function poseBody(ctx, MF) {
-    bones[0].matrix.copy(MF);
+    JM[0].copy(MF);
     _qf.setFromRotationMatrix(MF);
     [1, -1].forEach((sd) => {
       const s = sd > 0 ? 'L' : 'R', c = ctx[sd], B = BIND[sd];
       /* clavicle: rotates at the sternoclavicular joint until it points at the shoulder */
       _q.setFromUnitVectors(v3(B.dClav), v3(V.norm(V.sub(c.G, B.sc))));
-      setPivot(_m, _q, B.sc, B.sc); bones[SI['clav' + s]].matrix.multiplyMatrices(MF, _m);
+      setPivot(_m, _q, B.sc, B.sc); JM[SI['clav' + s]].multiplyMatrices(MF, _m);
       /* upper half of the arm: swing only; lower half: twist as well, to spread the rotation */
       _t.set(B.u[0], B.u[1], B.u[2]).applyQuaternion(_q).applyQuaternion(_qf);
       _qs.setFromUnitVectors(_t.normalize(), v3(c.u)).multiply(_qf).multiply(_q);
-      setPivot(bones[SI['armA' + s]].matrix, _qs, B.gh, c.S);
-      setRigid(bones[SI['armB' + s]].matrix, B.gh, B.u, B.f, B.l, c.S, c.u, c.f, c.lat);
+      setPivot(JM[SI['armA' + s]], _qs, B.gh, c.S);
+      setRigid(JM[SI['armB' + s]], B.gh, B.u, B.f, B.l, c.S, c.u, c.f, c.lat);
       /* forearm: near the elbow it follows the hinge; near the wrist it follows the hand (pronation) */
-      setRigid(bones[SI['foreA' + s]].matrix, B.el, B.vv, B.f2, B.l, c.E, c.v, V.mul(V.cross(c.v, c.lat), sd), c.lat);
+      setRigid(JM[SI['foreA' + s]], B.el, B.vv, B.f2, B.l, c.E, c.v, V.mul(V.cross(c.v, c.lat), sd), c.lat);
       const tp = V.norm(V.sub(c.hx, V.mul(c.v, V.dot(c.hx, c.v))));
-      setRigid(bones[SI['foreB' + s]].matrix, B.el, B.vv, B.t, B.p, c.E, c.v, tp, V.mul(V.cross(c.v, tp), sd));
-      setRigid(bones[SI['hand' + s]].matrix, B.wr, B.hv, B.ht, B.hp, c.wrist, c.hy, c.hx, c.hz);
+      setRigid(JM[SI['foreB' + s]], B.el, B.vv, B.t, B.p, c.E, c.v, tp, V.mul(V.cross(c.v, tp), sd));
+      setRigid(JM[SI['hand' + s]], B.wr, B.hv, B.ht, B.hp, c.wrist, c.hy, c.hx, c.hz);
     });
-    for (let i = 0; i < bones.length; i++) bones[i].matrixWorldNeedsUpdate = true;
   }
 
   /* ---------- machines: one per exercise, each in its own group ---------- */
-  function roundedPad(w, h, r) {
-    const x = -w / 2, y = -h / 2, sh = new THREE.Shape();
-    sh.moveTo(x + r, y); sh.lineTo(x + w - r, y); sh.quadraticCurveTo(x + w, y, x + w, y + r);
-    sh.lineTo(x + w, y + h - r); sh.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-    sh.lineTo(x + r, y + h); sh.quadraticCurveTo(x, y + h, x, y + h - r); sh.lineTo(x, y + r); sh.quadraticCurveTo(x, y, x + r, y);
-    const g = new THREE.ExtrudeGeometry(sh, { depth: 0.04, bevelEnabled: true, bevelThickness: 0.014, bevelSize: 0.014, bevelSegments: 4, curveSegments: 8 });
-    g.rotateX(-Math.PI / 2);
-    const m = new THREE.Mesh(g, padMat); PARENT.add(m); return m;
+  /* machines.js writes them with the parts of gym.js: BUILD[name](ex) returns { group, update(p, lift), foot }. Then E.fuse joins the
+     pieces: what update() moves together becomes one bone, and all plain MeshStandardMaterial pieces share a mesh (their colour, roughness,
+     metalness, reflection strength and kind of relief travel with the vertices), so a new piece costs triangles, not draw calls.
+     - update() places the moving pieces for pose p and must depend on p and lift only. It is not called per frame: it is sampled.
+     - Finishes whose userData.family is the same turn see-through together: 'fade' follows VIEW.tower, any other has its own hide(yaw).
+     - A material with maps or its own onBeforeCompile gets a mesh of its own (one more draw call); its uniforms must be shared objects.
+     - userData.noCast / noSelfShadow on a mesh turn shadows off. userData.keep = true leaves a mesh out of the fusion: use it only for
+       something whose look changes at run time; that machine's update() then runs every frame.
+     - Changing a source material after the build has no effect, except the fading. */
+  /* The plane under a foot: o a point of the sole, X across, Y out of it (up), Z towards the toes. L: { s, ankleW, qF } or, for a foot that points along dir, { s, ankleW, dir }. */
+  function sole(L) {
+    const a = MJ['ankle' + L.s], q = L.qF || new THREE.Quaternion().setFromUnitVectors(v3(V.norm(V.sub(MJ['toe' + L.s], a))), v3(V.norm(L.dir)));
+    const at = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(q).toArray();
+    return { o: V.add(L.ankleW, at(0, AB.meta.floor - a[1] + 0.0015, 0.07)), X: at(1, 0, 0), Y: at(0, 1, 0), Z: at(0, 0, 1) };
   }
-  function pulleyAt(y, z) {
-    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.03, 24), rodMat);
-    p.rotation.z = Math.PI / 2; p.position.set(0, y, z); PARENT.add(p); return p;
+  const BUILD = window.ATLAS_MACHINES({ gym: GYM, THREE, KIN: K, legPose, sole });
+  const machines = {}, FUSED = {};   // filled as exercises are shown; FUSED: materials shared by all of them
+  function machineOf(key) {
+    if (machines[key]) return machines[key];
+    const ex = D.exercises[key], prep = K.prepare(ex.kin), m = BUILD[ex.machine](ex);
+    const f = E.fuse(THREE, m, {
+      shared: FUSED, apply: (s) => m.update(K.pose(s, prep), s * prep.travel),   // the stack rises as far as the bar travels
+      surface: GYM.SURFACE, family: (mat) => mat.userData.family || null,
+      made: (mat, src) => { if (src.userData.hide) ghosts.push([mat, src.userData.hide]); else if (src.userData.family) fadeMats.push(mat); }
+    });
+    f.group.visible = false; scene.add(f.group);
+    return (machines[key] = Object.assign(f, { update: m.update, foot: m.foot }));
   }
-  const knobMat = new THREE.MeshStandardMaterial({ color: col(0xB5282F), roughness: 0.45, transparent: true }); fadeMats.push(knobMat);
-  /* Weight stack: separate plates with gaps; the top five rise with the bar. */
-  function makeStack(colZ) {
-    const PLATE_H = 0.036, PLATE_P = 0.04, Y0 = 0.07, FIXED = 12, MOVING = 5, top = Y0 + (FIXED + MOVING) * PLATE_P;
-    const plateG = new THREE.BoxGeometry(0.24, PLATE_H, 0.11), moving = new THREE.Group(); PARENT.add(moving);
-    for (let i = 0; i < FIXED + MOVING; i++) {
-      const m = new THREE.Mesh(plateG, plateMat); m.position.set(0, Y0 + PLATE_H / 2 + i * PLATE_P, colZ);
-      (i < FIXED ? PARENT : moving).add(m);
-    }
-    const pinY = Y0 + PLATE_H / 2 + FIXED * PLATE_P;
-    const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.07, 10), rodMat);
-    pin.rotation.x = Math.PI / 2; pin.position.set(0, pinY, colZ - 0.075); moving.add(pin);
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.012, 12, 10), knobMat); knob.position.set(0, pinY, colZ - 0.112); moving.add(knob);
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.03, 0.06), frameMat); cap.position.set(0, top + 0.015, colZ); moving.add(cap);
-    return { moving, top };
-  }
-  /* Wide bar with bent ends. The hook points toward +Y. */
-  function makeBar() {
-    const bar = new THREE.Group();
-    const add = (a, b, r) => {
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 1, 16), steelMat);
-      const A = v3(a), d = v3(b).sub(A), L = d.length();
-      m.position.copy(A).addScaledVector(d, 0.5); m.scale.set(1, L, 1); m.quaternion.setFromUnitVectors(YAX, d.normalize()); bar.add(m);
-    };
-    add([-0.48, 0, 0], [0.48, 0, 0], 0.0145);
-    add([0.48, 0, 0], [0.63, -0.075, 0], 0.0145);
-    add([-0.48, 0, 0], [-0.63, -0.075, 0], 0.0145);
-    add([0, 0, 0], [0, 0.06, 0], 0.01);
-    PARENT.add(bar); return bar;
-  }
-  const BUILD = {
-    pulldown: function (ex) {
-      const kin = ex.kin, g = new THREE.Group(); scene.add(g); PARENT = g;
-      const PULLEY_Y = 2.12, COL_Z = 0.78;
-      roundedPad(0.40, 0.38, 0.06).position.set(0, 0.392, 0.07);
-      box(0.07, 0.38, 0.07, 0, 0.20, 0.07, frameMat);
-      box(0.07, 0.05, 1.20, 0, 0.025, 0.40, frameMat);
-      box(0.62, 0.05, 0.07, 0, 0.025, 0.07, frameMat);
-      box(0.62, 0.05, 0.07, 0, 0.025, COL_Z, frameMat);
-      [-1, 1].forEach((sd) => {
-        box(0.05, 2.2, 0.05, sd * 0.17, 1.1, COL_Z, frameMat);
-        const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.22, 20), padMat);
-        pad.rotation.z = Math.PI / 2; pad.position.set(sd * 0.125, 0.688, 0.30); g.add(pad);
-        const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 2.1, 8), rodMat);
-        rod.position.set(sd * 0.07, 1.1, COL_Z); g.add(rod);
-      });
-      box(0.05, 0.05, 0.50, 0, 0.688, 0.54, frameMat);
-      box(0.40, 0.06, 0.06, 0, 2.2, COL_Z, frameMat);
-      box(0.06, 0.06, COL_Z + 0.02, 0, 2.2, (COL_Z + 0.02) / 2 - 0.02, frameMat);
-      pulleyAt(PULLEY_Y, kin.pulleyZ + 0.06); pulleyAt(PULLEY_Y, COL_Z - 0.07);
-      const st = makeStack(COL_Z);
-      const cableBar = limb(0.0045, 0.0045, cableMat), cableStack = limb(0.0045, 0.0045, cableMat);
-      place(limb(0.0045, 0.0045, cableMat), [0, PULLEY_Y + 0.06, kin.pulleyZ + 0.06], [0, PULLEY_Y + 0.06, COL_Z - 0.07]);
-      const bar = makeBar();
-      PARENT = scene;
-      return {
-        group: g,
-        update: function (p, lift) {
-          bar.position.set(p.bar[0], p.bar[1], p.bar[2]);
-          place(cableBar, [0, p.bar[1] + 0.06, p.bar[2]], [0, PULLEY_Y, kin.pulleyZ]);
-          st.moving.position.y = lift;
-          place(cableStack, [0, st.top + 0.03 + lift, COL_Z], [0, PULLEY_Y, COL_Z]);
-        }
-      };
-    },
-    /* Low-pulley row: long bench, angled foot plates, low pulley and weight tower in front. */
-    row: function (ex) {
-      const kin = ex.kin, g = new THREE.Group(); scene.add(g); PARENT = g;
-      const PY = kin.lowPulley[0], PZ = kin.lowPulley[1], TZ = 1.80, TOPY = 1.74, TPY = TOPY - 0.09;
-      roundedPad(0.34, 0.84, 0.06).position.set(0, 0.392, 0.14);
-      box(0.07, 0.38, 0.07, 0, 0.20, -0.14, frameMat); box(0.07, 0.38, 0.07, 0, 0.20, 0.42, frameMat);
-      box(0.07, 0.05, 2.30, 0, 0.025, 0.77, frameMat);
-      box(0.50, 0.05, 0.07, 0, 0.025, -0.30, frameMat); box(0.62, 0.05, 0.07, 0, 0.025, TZ, frameMat);
-      [-1, 1].forEach((sd) => {
-        box(0.05, TOPY, 0.05, sd * 0.17, TOPY / 2, TZ, frameMat);
-        const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, TOPY - 0.1, 8), rodMat);
-        rod.position.set(sd * 0.07, TOPY / 2, TZ); g.add(rod);
-        /* foot plates: one under each sole, tilted like the foot */
-        const L = legPose(kin.legs, sd), drop = MJ['ankle' + L.s][1] - AB.meta.floor;
-        const c = new THREE.Vector3(0, -(drop + 0.012), 0.075).applyQuaternion(L.qF).add(v3(L.ankleW));
-        const plate = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.014, 0.30), plateMat);
-        plate.quaternion.copy(L.qF); plate.position.copy(c); g.add(plate);
-        box(0.04, c.y, 0.04, c.x, c.y / 2, c.z + 0.03, frameMat);
-        if (sd > 0) box(Math.abs(c.x) * 2 + 0.04, 0.04, 0.04, 0, c.y - 0.02, c.z + 0.03, frameMat);
-      });
-      box(0.40, 0.06, 0.06, 0, TOPY, TZ, frameMat);
-      box(0.05, PY + 0.07, 0.05, 0.045, (PY + 0.07) / 2, PZ, frameMat);
-      pulleyAt(PY, PZ); pulleyAt(TPY, TZ - 0.06);
-      const st = makeStack(TZ);
-      const cableBar = limb(0.0045, 0.0045, cableMat), cableStack = limb(0.0045, 0.0045, cableMat);
-      place(limb(0.0045, 0.0045, cableMat), [0, PY, PZ + 0.06], [0, TPY, TZ - 0.12]);
-      const bar = makeBar(); bar.rotation.x = Math.PI / 2;
-      PARENT = scene;
-      return {
-        group: g,
-        update: function (p, lift) {
-          bar.position.set(p.bar[0], p.bar[1], p.bar[2]);
-          place(cableBar, [0, p.bar[1], p.bar[2] + 0.06], [0, PY + 0.055, PZ - 0.02]);
-          st.moving.position.y = lift;
-          place(cableStack, [0, st.top + 0.03 + lift, TZ], [0, TPY, TZ]);
-        }
-      };
-    }
-  };
-  /* Hack squat: inclined rails, a carriage (back pad, shoulder pads, handles) that rides with the torso,
-     and a fixed, tilted foot platform. */
-  BUILD.hack = function (ex) {
-    const kin = ex.kin, g = new THREE.Group(); scene.add(g); PARENT = g;
-    const prep = K.prepare(kin), d = prep.down, F = K.frame(prep.lean).F, hip0 = prep.hip0;
-    const railAt = (tau, x, back) => V.add(V.add(hip0, V.mul(d, tau)), V.add([x, 0, 0], V.mul(F, back)));
-    const t0 = -0.85, t1 = prep.travel + 0.32, BACK = -0.27;
-    [-1, 1].forEach((sd) => {
-      const a = railAt(t0, sd * 0.16, BACK), b = railAt(t1, sd * 0.16, BACK);
-      place(limb(0.022, 0.022, rodMat), a, b);
-      place(limb(0.03, 0.03, frameMat), railAt(t0 - 0.04, sd * 0.16, BACK - 0.06), railAt(t1 + 0.04, sd * 0.16, BACK - 0.06));
-      const top = railAt(t0, sd * 0.16, BACK - 0.06), low = railAt(t1, sd * 0.16, BACK - 0.06);
-      box(0.05, top[1], 0.05, top[0], top[1] / 2, top[2], frameMat);
-      box(0.05, low[1], 0.05, low[0], low[1] / 2, low[2], frameMat);
-    });
-    const topC = railAt(t0, 0, BACK - 0.06), lowC = railAt(t1, 0, BACK - 0.06);
-    box(0.40, 0.05, 0.05, 0, topC[1], topC[2], frameMat);
-    box(0.07, 0.05, Math.abs(prep.ankles[1][2] - topC[2]) + 0.5, 0, 0.025, (prep.ankles[1][2] + topC[2]) / 2 - 0.05, frameMat);
-    box(0.62, 0.05, 0.07, 0, 0.025, topC[2], frameMat); box(0.62, 0.05, 0.07, 0, 0.025, lowC[2], frameMat);
-    /* foot platform: one wide plate under both soles, tilted like the feet */
-    const qF = new THREE.Quaternion().setFromUnitVectors(v3(V.norm(V.sub(MJ.toeL, MJ.ankleL))), v3(V.norm([0, kin.footDir[1], kin.footDir[2]])));
-    const drop = MJ.ankleL[1] - AB.meta.floor, A = prep.ankles[1];
-    const c = new THREE.Vector3(0, -(drop + 0.016), 0.06).applyQuaternion(qF).add(new THREE.Vector3(0, A[1], A[2]));
-    const plat = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.022, 0.52), plateMat); plat.quaternion.copy(qF); plat.position.copy(c); g.add(plat);
-    [-1, 1].forEach((sd) => { box(0.05, c.y, 0.05, sd * 0.26, c.y / 2, c.z + 0.1, frameMat); box(0.05, c.y - 0.08, 0.05, sd * 0.26, (c.y - 0.08) / 2, c.z - 0.14, frameMat); });
-    /* carriage: built in the torso frame, moved every frame */
-    const car = new THREE.Group(); car.matrixAutoUpdate = false; g.add(car); PARENT = car;
-    const back = roundedPad(0.38, 0.66, 0.06); back.rotation.x = Math.PI / 2; back.position.set(0, 0.34, -0.152);
-    const head = roundedPad(0.24, 0.16, 0.05); head.rotation.x = Math.PI / 2; head.position.set(0, 0.84, -0.16);
-    box(0.30, 0.86, 0.05, 0, 0.33, -0.21, frameMat);
-    [-1, 1].forEach((sd) => {
-      const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.24, 20), padMat);
-      pad.rotation.x = Math.PI / 2; pad.position.set(sd * 0.11, 0.615, 0.03); car.add(pad);
-      box(0.03, 0.03, 0.26, sd * 0.11, 0.565, -0.07, frameMat);
-      const hz = kin.handles[2], hy = kin.handles[1];
-      const handle = limb(0.016, 0.016, padMat); place(handle, [sd * (kin.gripHalf - 0.07), hy, hz], [sd * (kin.gripHalf + 0.07), hy, hz]);
-      place(limb(0.011, 0.011, rodMat), [sd * 0.11, 0.565, 0.03], [sd * (kin.gripHalf - 0.06), hy, hz]);
-      /* plate horn with two plates */
-      place(limb(0.022, 0.022, rodMat), [sd * 0.19, 0.12, -0.24], [sd * 0.40, 0.12, -0.24]);
-      [0.27, 0.315].forEach((x) => {
-        const pl = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.035, 36), plateMat);
-        pl.rotation.z = Math.PI / 2; pl.position.set(sd * x, 0.12, -0.24); car.add(pl);
-      });
-    });
-    PARENT = scene;
-    return {
-      group: g,
-      update: function (p) {
-        const fr = p.fr;
-        car.matrix.makeBasis(v3(fr.R), v3(fr.U), v3(fr.F)); car.matrix.setPosition(fr.o[0], fr.o[1], fr.o[2]);
-        car.matrixWorldNeedsUpdate = true;
-      }
-    };
-  };
-  /* Seated leg extension and leg curl. Both have a backrest, a short seat, a lever that turns about the knee and a stack behind.
-     Extension: the roller sits on the front of the ankles. Curl: behind the calves, with a pad holding the thighs down. */
-  BUILD.knee = function (ex) {
-    const kin = ex.kin, g = new THREE.Group(); scene.add(g); PARENT = g;
-    const prep = K.prepare(kin), Y = kin.hipY, curl = kin.curl, p0 = K.pose(0, prep), knee = p0.legs[1].K, SX = -0.30, TZ = -0.86;
-    /* the curl's seat is see-through: the muscles that matter are pressed against it */
-    const seatMat = curl ? new THREE.MeshStandardMaterial({ color: col(0x55636F), roughness: 0.6, transparent: true, opacity: 0.22, depthWrite: false }) : padMat;
-    const seatL = knee[2] - 0.09 + 0.14, seat = roundedPad(0.44, seatL, 0.06);
-    seat.material = seatMat; seat.position.set(0, Y - 0.156, seatL / 2 - 0.14); seat.rotation.x = -V.rad(kin.thighUp || 0); seat.userData.noCast = !!curl;
-    /* frame: a spine on the floor, posts, and side rails that carry the seat without hiding the thighs */
-    box(0.07, 0.05, knee[2] - TZ + 0.2, 0, 0.025, (knee[2] + TZ) / 2, frameMat);
-    box(0.66, 0.05, 0.07, 0, 0.025, knee[2] + 0.06, frameMat); box(0.62, 0.05, 0.07, 0, 0.025, TZ, frameMat);
-    box(0.07, Y - 0.2, 0.07, 0, (Y - 0.2) / 2, -0.10, frameMat);
-    [-1, 1].forEach((sd) => box(0.035, 0.035, seatL - 0.04, sd * 0.2, Y - 0.2, seatL / 2 - 0.14, frameMat));
-    box(0.05, knee[1], 0.05, SX, knee[1] / 2, knee[2], frameMat);
-    box(0.05, 0.05, knee[2] + 0.1, SX, Y - 0.2, knee[2] / 2 - 0.05, frameMat); box(0.32, 0.05, 0.05, SX / 2, Y - 0.2, -0.10, frameMat);
-    /* backrest, in the torso frame */
-    const car = new THREE.Group(); car.matrixAutoUpdate = false; g.add(car); PARENT = car;
-    const fr = prep.fr; car.matrix.makeBasis(v3(fr.R), v3(fr.U), v3(fr.F)); car.matrix.setPosition(fr.o[0], fr.o[1], fr.o[2]);
-    const back = roundedPad(0.40, 0.62, 0.06); back.rotation.x = Math.PI / 2; back.position.set(0, 0.34, -0.155);
-    box(0.08, 0.72, 0.05, 0, 0.24, -0.20, frameMat);
-    PARENT = g;
-    /* handles beside the hips */
-    [-1, 1].forEach((sd) => {
-      const h = kin.handles, x = kin.gripHalf;
-      place(limb(0.016, 0.016, padMat), [sd * (x - 0.06), h[1], h[2]], [sd * (x + 0.07), h[1], h[2]]);
-      place(limb(0.012, 0.012, rodMat), [sd * (x + 0.06), h[1], h[2]], [sd * (x + 0.06), Y - 0.2, h[2]]);
-      place(limb(0.012, 0.012, rodMat), [sd * (x + 0.06), Y - 0.2, h[2]], [sd * 0.2, Y - 0.2, h[2]]);
-    });
-    if (curl) {
-      const t = V.add(p0.legs[1].H, V.mul(prep.T, 0.33)), y = t[1] + 0.142;
-      place(limb(0.05, 0.05, padMat), [-0.25, y, t[2]], [0.25, y, t[2]]);
-      place(limb(0.014, 0.014, rodMat), [SX, y, t[2]], [0.25, y, t[2]]); place(limb(0.018, 0.018, rodMat), [SX, y, t[2]], [SX, knee[1], knee[2]]);
-    }
-    /* weight tower behind */
-    [-1, 1].forEach((sd) => {
-      box(0.05, 1.42, 0.05, sd * 0.17, 0.71, TZ, frameMat);
-      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 1.36, 8), rodMat); rod.position.set(sd * 0.07, 0.70, TZ); g.add(rod);
-    });
-    box(0.40, 0.06, 0.06, 0, 1.42, TZ, frameMat); pulleyAt(1.34, TZ);
-    const st = makeStack(TZ), cable = limb(0.0045, 0.0045, cableMat);
-    /* lever: turns about the knee axis */
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 24), plateMat); hub.rotation.z = Math.PI / 2; hub.position.set(SX + 0.045, knee[1], knee[2]); g.add(hub);
-    const arm = limb(0.02, 0.02, frameMat), cross = limb(0.013, 0.013, rodMat), roll = limb(0.047, 0.047, padMat);
-    PARENT = scene;
-    return {
-      group: g,
-      update: function (p, lift) {
-        const c = V.add([0, knee[1], knee[2]], V.add(V.mul(p.shinDir, curl ? 0.36 : 0.385), V.mul(p.shinFront, curl ? -0.108 : 0.092)));
-        place(arm, [SX + 0.045, knee[1], knee[2]], [SX + 0.045, c[1], c[2]]);
-        place(cross, [SX + 0.045, c[1], c[2]], [0.27, c[1], c[2]]); place(roll, [-0.235, c[1], c[2]], [0.255, c[1], c[2]]);
-        st.moving.position.y = lift; place(cable, [0, st.top + 0.03 + lift, TZ], [0, 1.34, TZ]);
-      }
-    };
-  };
-  /* Materials that would hide the figure from some angles: [material, how see-through (0..1) for a camera yaw]. */
-  const ghost = (hex, hide) => { const m = new THREE.MeshStandardMaterial({ color: col(hex), roughness: 0.6, metalness: 0.2, envMapIntensity: 0.6, transparent: true }); ghosts.push([m, hide]); return m; };
-  /* Barbell: the plates turn see-through from the side, where they would cover the legs. */
-  BUILD.barbell = function () {
-    const g = new THREE.Group(); scene.add(g); PARENT = g;
-    const mat = ghost(0x2F3942, (yaw) => 0.8 * V.smooth((Math.abs(Math.sin(yaw)) - 0.86) / 0.11));
-    place(limb(0.0135, 0.0135, steelMat), [-0.62, 0, 0], [0.62, 0, 0]);
-    [-1, 1].forEach((sd) => {
-      place(limb(0.024, 0.024, steelMat), [sd * 0.62, 0, 0], [sd * 0.86, 0, 0]);
-      [[0.655, 0.205, 0.045], [0.70, 0.205, 0.04], [0.738, 0.15, 0.03]].forEach((q) => {
-        const pl = new THREE.Mesh(new THREE.CylinderGeometry(q[1], q[1], q[2], 40), mat); pl.rotation.z = Math.PI / 2; pl.position.set(sd * q[0], 0, 0); g.add(pl);
-      });
-    });
-    PARENT = scene;
-    return { group: g, update: (p) => { g.position.set(p.bar[0], p.bar[1], p.bar[2]); } };
-  };
-  /* Standing calf machine: a step under the balls of the feet, shoulder pads on a carriage that slides up two posts. */
-  BUILD.calf = function (ex) {
-    const kin = ex.kin, g = new THREE.Group(); scene.add(g); PARENT = g;
-    const CZ = 0.56, TOP = 1.98, local = CZ - kin.hipZ;
-    const step = roundedPad(0.62, 0.28, 0.03); step.material = padMat; step.scale.y = 0.5; step.position.set(0, kin.stepY - 0.027, 0.105);
-    box(0.58, kin.stepY - 0.04, 0.24, 0, (kin.stepY - 0.04) / 2, 0.105, frameMat);
-    box(0.07, 0.05, CZ + 0.5, 0, 0.025, CZ / 2 - 0.05, frameMat); box(0.62, 0.05, 0.07, 0, 0.025, CZ, frameMat); box(0.62, 0.05, 0.07, 0, 0.025, -0.28, frameMat);
-    [-1, 1].forEach((sd) => {
-      box(0.05, TOP, 0.05, sd * 0.19, TOP / 2, CZ, frameMat);
-      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, TOP - 0.1, 8), rodMat); rod.position.set(sd * 0.07, TOP / 2, CZ); g.add(rod);
-    });
-    box(0.43, 0.06, 0.06, 0, TOP, CZ, frameMat); pulleyAt(TOP - 0.09, CZ);
-    const st = makeStack(CZ), cable = limb(0.0045, 0.0045, cableMat);
-    const car = new THREE.Group(); car.matrixAutoUpdate = false; g.add(car); PARENT = car;
-    [-1, 1].forEach((sd) => {
-      const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.2, 20), padMat); pad.rotation.x = Math.PI / 2; pad.position.set(sd * 0.135, 0.612, 0.02); car.add(pad);
-      place(limb(0.017, 0.017, frameMat), [sd * 0.135, 0.612, 0.1], [sd * 0.19, 0.612, local]);
-      box(0.075, 0.12, 0.075, sd * 0.19, 0.612, local, plateMat);
-      const h = kin.handles; place(limb(0.016, 0.016, padMat), [sd * (kin.gripHalf - 0.06), h[1], h[2]], [sd * (kin.gripHalf + 0.07), h[1], h[2]]);
-      place(limb(0.011, 0.011, rodMat), [sd * 0.145, 0.612, h[2]], [sd * (kin.gripHalf - 0.05), h[1], h[2]]);
-    });
-    box(0.34, 0.04, 0.04, 0, 0.612, local, frameMat);
-    PARENT = scene;
-    return {
-      group: g,
-      update: function (p, lift) {
-        const fr = p.fr; car.matrix.makeBasis(v3(fr.R), v3(fr.U), v3(fr.F)); car.matrix.setPosition(fr.o[0], fr.o[1], fr.o[2]); car.matrixWorldNeedsUpdate = true;
-        st.moving.position.y = lift; place(cable, [0, st.top + 0.03 + lift, CZ], [0, TOP - 0.09, CZ]);
-      }
-    };
-  };
-  /* A wall to lean on; it turns see-through when the camera goes behind it. */
-  BUILD.wall = function (ex) {
-    const g = new THREE.Group(); scene.add(g); PARENT = g;
-    const z = ex.kin.hipZ - 0.094, mat = ghost(0xAEB8C1, (yaw) => 0.88 * V.smooth((-Math.cos(yaw) - 0.02) / 0.2));
-    const w = box(1.5, 2.02, 0.05, 0, 1.01, z - 0.025, mat); w.userData.noCast = true;
-    box(1.5, 0.09, 0.012, 0, 0.045, z + 0.006, mat);
-    PARENT = scene;
-    return { group: g, update: () => {} };
-  };
-  const machines = {};
-  Object.keys(D.exercises).forEach((k) => { machines[k] = BUILD[D.exercises[k].machine](D.exercises[k]); machines[k].group.visible = k === exKey; });
 
-  /* Gym rubber floor: light flecks, tile joints every metre and an edge that fades into the background. */
-  const floorMat = new THREE.MeshStandardMaterial({ color: col(0x3B4147), roughness: 0.93, metalness: 0, transparent: true, depthWrite: false, envMapIntensity: 0.22 });
-  floorMat.defines = { USE_UV: '' };
-  floorMat.onBeforeCompile = function (shader) {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', [
-      '#include <color_fragment>',
-      'vec2 fp = vUv * 5.2; vec2 fc = fp * 170.0; float ffw = fwidth(fc.x) + fwidth(fc.y);',
-      'float fl = fract(sin(dot(floor(fc), vec2(12.9898, 78.233))) * 43758.5453);',
-      'float fleck = step(0.94, fl) * (1.0 - smoothstep(0.5, 1.6, ffw));',
-      'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.34, 0.38), fleck * 0.55);',
-      'vec2 ft = abs(fract(fp) - 0.5); float fsw = fwidth(fp.x) + fwidth(fp.y);',
-      'diffuseColor.rgb *= 1.0 - 0.4 * smoothstep(0.5 - 1.5 * fsw - 0.002, 0.5, max(ft.x, ft.y)) * (1.0 - smoothstep(0.01, 0.03, fsw));',
-      'diffuseColor.a *= 1.0 - smoothstep(0.40, 0.98, length(vUv - 0.5) * 2.0);'
-    ].join('\n'));
-  };
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(2.6, 72), floorMat);
-  floor.rotation.x = -Math.PI / 2; floor.position.set(0, 0.001, 0.35); floor.renderOrder = -1; scene.add(floor);
+  const floor = GYM.floor; scene.add(floor);
+  const dressStage = () => { GYM.dress(stage); stale = true; kick(); };   // the floor follows the light or dark theme
+  /* What darkens the floor under an exercise: the machine's pieces and the figure's own feet. */
+  function onTheFloor() {
+    const p = K.pose(0, prep), out = (machineOf(exKey).foot || []).slice();
+    [1, -1].forEach((sd) => { const A = p.legs ? p.legs[sd].A : legPose(EX.kin.legs, sd).ankleW; out.push(GYM.oval(A[0], A[2] + 0.06, 0.055, 0.14, 0, Math.max(0, A[1] - BODY.ankleH))); });
+    return out;
+  }
   /* Each exercise takes up a different space: the camera, the shadow light and the floor are repositioned. */
   function applyView(v) {
     VIEW = v; TARGET.set(v.target[0], v.target[1], v.target[2]);
@@ -826,39 +602,39 @@
     sun.target.position.set(0, 0.8, v.floorZ - 0.1); sun.position.set(-0.9, 5.0, v.floorZ + 0.35);
     const sc = sun.shadow.camera;
     sc.left = -v.shadow; sc.right = v.shadow; sc.top = v.shadow + 0.2; sc.bottom = -(v.shadow + 0.2); sc.updateProjectionMatrix();
-    floor.position.z = v.floorZ;
+    GYM.standOn(exKey, v.floorZ, onTheFloor);
   }
 
-  /* Hand in a pronated grip. Local axes: X toward the thumb, Y away from the elbow, Z where the palm faces.
-     The origin is the bar's centre; the fingers wrap over the bar and the thumb under it. */
-  const handGeo = (function () {
-    const gb = new GeoBuilder(), RB = 0.0145, D = Math.PI / 180;
-    const fx = [0.031, 0.0105, -0.0095, -0.028], fr = [0.0088, 0.0092, 0.0087, 0.0076], fe = [165, 172, 166, 150];
-    for (let i = 0; i < 4; i++) {
-      const Rc = RB + fr[i], tip = gb.arc(fx[i], Rc, fr[i], fr[i] * 0.84, -78 * D, fe[i] * D, 16, 9);
-      gb.ellipsoid(tip, [fr[i] * 0.84, fr[i] * 0.84, fr[i] * 0.84], 9, 6);
-      gb.ellipsoid([fx[i], Rc * Math.cos(-78 * D), Rc * Math.sin(-78 * D)], [fr[i] * 1.1, fr[i] * 1.15, fr[i] * 1.15], 9, 6);
-    }
-    const tr = 0.0105, tip = gb.arc(0.047, RB + tr, tr, tr * 0.82, -112 * D, -236 * D, 12, 9);
-    gb.ellipsoid(tip, [tr * 0.82, tr * 0.82, tr * 0.82], 9, 6);
-    gb.slab([[0, -0.068, -0.006], [0, -0.05, -0.010], [0, -0.03, -0.016], [0.001, -0.01, -0.0215], [0.001, 0.006, -0.0235]],
-      [0.027, 0.034, 0.041, 0.043, 0.041], [0.019, 0.0185, 0.016, 0.0135, 0.011], 14);
-    gb.ellipsoid([0, -0.068, -0.006], [0.027, 0.014, 0.019], 12, 7);          // wrist
-    gb.ellipsoid([0.033, -0.03, -0.011], [0.017, 0.027, 0.015], 12, 7);       // thenar eminence
-    gb.ellipsoid([-0.024, -0.034, -0.012], [0.012, 0.025, 0.0125], 12, 7);    // hypothenar eminence
-    return gb.build();
+  /* ---------- hands: part of the body mesh; hands.js bends them into the grip of each exercise ---------- */
+  const hands = (function () {
+    const H = window.ATLAS_HANDS.make(AB), g = bodyMesh.geometry; let now = '';
+    return {
+      mesh: bodyMesh, get grip() { return now; },
+      /* Rewrites the rest position and normal of the hands' vertices: once per exercise, never per picture. */
+      take(name) {
+        if (name === now) return; now = name;
+        const p = H.pose(name), P = g.attributes.position, N = g.attributes.normal;
+        for (let i = 0; i < p.idx.length; i++) for (let k = 0; k < 3; k++) { P.array[p.idx[i] * 3 + k] = p.pos[i * 3 + k]; N.array[p.idx[i] * 3 + k] = p.nrm[i * 3 + k]; }
+        P.needsUpdate = N.needsUpdate = true; figure.grip(name, p.idx);
+      }
+    };
   })();
-  const arms = {};
-  [-1, 1].forEach((sd) => {
-    const hand = new THREE.Mesh(handGeo, handMat); hand.matrixAutoUpdate = false; hand.frustumCulled = false; scene.add(hand);
-    arms[sd] = { hand };
-  });
+  HOOKS.stage.push((ex) => hands.take(window.ATLAS_HANDS.gripOf(ex)));
 
   /* ---------- muscles ---------- */
-  const NEUTRAL = col(0xB9A9A1);
-  const TIER = [null, col(0xEFC04A), col(0xEE7B30), col(0xC8243B)];
-  const M = {};        // key → { side → [objs] }
+  /* Each role goes from tissue at rest, through its own colour, to a deeper one at full effort. Same scale for every muscle. */
+  const NEUTRAL = col(0xB9A9A1), PALE = col(0xC9B3A6);
+  const TIER = [null, col(0xEFC04A), col(0xEE7B30), col(0xC8243B)], PEAK = [null, col(0xD08E12), col(0xD85A10), col(0xA3061F)];   // TIER: the same as the page's swatches
+  function effortColor(tier, e, out) {
+    if (!TIER[tier]) return out.copy(NEUTRAL);
+    const x = Math.max(0, Math.min(1, (e - 0.2) / 0.8));
+    return (x < 0.55 ? out.copy(PALE).lerp(TIER[tier], 0.34 + 0.66 * x / 0.55) : out.copy(TIER[tier]).lerp(PEAK[tier], (x - 0.55) / 0.45)).multiplyScalar(0.9);   // the studio light brings them back up
+  }
+  const M = {};        // key → { side → [objs] }, filled as exercises are shown. obj: { key, side, anchor, normal } in world space, up to date in every frame
   const allObjs = [];
+  /* key → what the shader reads. color, emissive; visible: can be picked; alpha 0..1; fx: two free numbers;
+     length: relative to the middle of its range in the rep (1 = middle); swell: metres the belly rises; phase, cue: see FIB_COLOR */
+  const LOOK = {};
 
   function crSample(P, N) {
     const n = P.length, out = [];
@@ -877,119 +653,167 @@
   /* Look of each muscle. F = fascicles across the width. tend = [end of the origin tendon ×2,
      start of the insertion tendon ×2], 0 to 1 along the fibre. inscr = tendinous intersections. */
   const FIB = {
-    latU: { F: 34, tend: [0.03, 0.12, 0.86, 0.96] }, latM: { F: 34, tend: [0.05, 0.20, 0.86, 0.96] }, latL: { F: 34, tend: [0.02, 0.09, 0.86, 0.96] },
+    latU: { F: 34, tend: [0.03, 0.14, 0.86, 0.96] }, latM: { F: 34, tend: [0.03, 0.14, 0.86, 0.96] }, latL: { F: 34, tend: [0.03, 0.14, 0.86, 0.96] },   // the same in the three, so that they meet without a step
+
     erector: { F: 7, tend: [0.0, 0.16, 0.90, 1.0] }, rhomb: { F: 14, tend: [0.03, 0.12, 0.90, 0.98] },
     infra: { F: 14, tend: [0.02, 0.08, 0.72, 0.92] }, trapL: { F: 20, tend: [0.03, 0.10, 0.80, 0.95] },
-    trapM: { F: 16, tend: [0.06, 0.22, 0.88, 0.97] }, trapU: { F: 14, tend: [0.02, 0.10, 0.88, 0.97] },
+    trapM: { F: 16, tend: [0.04, 0.16, 0.88, 0.97] }, trapU: { F: 14, tend: [0.02, 0.10, 0.88, 0.97] },
     pec: { F: 24, tend: [0.02, 0.08, 0.80, 0.94] }, abs: { F: 6, tend: [0.0, 0.05, 0.95, 1.0], inscr: 3 },
-    rectFem: { F: 9, tend: [0.0, 0.07, 0.74, 0.86], shape: 2 }, vastLat: { F: 18, tend: [0.0, 0.05, 0.86, 0.97], shape: 2 },
-    vastMed: { F: 11, tend: [0.0, 0.03, 0.9, 0.99], shape: 2 }, _quadTendon: { F: 6, tend: [0.0, 0.0, 0.0, 0.01], shape: 2 }, adductor: { F: 12, tend: [0.02, 0.1, 0.9, 0.99], shape: 2 },
-    bicFem: { F: 10, tend: [0.0, 0.07, 0.76, 0.93], shape: 2 }, semiten: { F: 8, tend: [0.0, 0.06, 0.66, 0.84], shape: 2 }, semimem: { F: 8, tend: [0.0, 0.1, 0.84, 0.97], shape: 2 },
-    hamstr: { F: 12, tend: [0.03, 0.1, 0.8, 0.95], shape: 2 }, gluteMax: { F: 22, tend: [0.02, 0.08, 0.86, 0.98], shape: 2 },
-    gasMed: { F: 10, tend: [0.03, 0.1, 0.84, 0.99], shape: 2 }, gasLat: { F: 9, tend: [0.03, 0.1, 0.84, 0.99], shape: 2 }, _achilles: { F: 6, tend: [0, 0, 0, 0.01], shape: 2 },
-    tibAnt: { F: 8, tend: [0.0, 0.05, 0.5, 0.68], shape: 2 }, extDig: { F: 6, tend: [0.0, 0.06, 0.55, 0.74], shape: 2 },
-    gastroc: { F: 9, tend: [0.04, 0.12, 0.78, 0.95], shape: 2 }, soleus: { F: 8, tend: [0.03, 0.1, 0.7, 0.9], shape: 2 },
+    rectFem: { F: 9, tend: [0.0, 0.07, 0.74, 0.86] }, vastLat: { F: 18, tend: [0.0, 0.05, 0.86, 0.97] },
+    vastMed: { F: 11, tend: [0.0, 0.03, 0.9, 0.99] }, _quadTendon: { F: 6, tend: [0.0, 0.0, 0.0, 0.01] }, adductor: { F: 12, tend: [0.02, 0.1, 0.9, 0.99] },
+    bicFem: { F: 10, tend: [0.0, 0.07, 0.76, 0.93] }, semiten: { F: 8, tend: [0.0, 0.06, 0.66, 0.84] }, semimem: { F: 8, tend: [0.0, 0.1, 0.84, 0.97] },
+    hamstr: { F: 12, tend: [0.03, 0.1, 0.8, 0.95] }, gluteMax: { F: 22, tend: [0.02, 0.08, 0.86, 0.98] },
+    gasMed: { F: 10, tend: [0.03, 0.1, 0.84, 0.99] }, gasLat: { F: 9, tend: [0.03, 0.1, 0.84, 0.99] }, _achilles: { F: 6, tend: [0, 0, 0, 0.01] },
+    tibAnt: { F: 8, tend: [0.0, 0.05, 0.5, 0.68] }, extDig: { F: 6, tend: [0.0, 0.06, 0.55, 0.74] },
+    gastroc: { F: 9, tend: [0.04, 0.12, 0.78, 0.95] }, soleus: { F: 8, tend: [0.03, 0.1, 0.7, 0.9] },
     teres: { F: 10, tend: [0.03, 0.12, 0.78, 0.93] }, deltP: { F: 30, tend: [0.03, 0.09, 0.84, 0.96] }, deltA: { F: 30, tend: [0.03, 0.09, 0.84, 0.96] }, deltM: { F: 30, tend: [0.03, 0.09, 0.84, 0.96] }, _scm: { F: 8, tend: [0.05, 0.2, 0.85, 0.97] },
     biceps: { F: 14, tend: [0.06, 0.20, 0.80, 0.93] }, triceps: { F: 16, tend: [0.04, 0.14, 0.70, 0.90] },
     brach: { F: 10, tend: [0.02, 0.08, 0.80, 0.94] }, brad: { F: 10, tend: [0.02, 0.08, 0.58, 0.80] }, forearm: { F: 12, tend: [0.02, 0.08, 0.55, 0.80] }
   };
 
-  /* Fibre shading: grooves between fascicles, pearly tendons at the ends and a wet coat on top. */
+  /* Fibre shading. Two sizes of fascicle, pearly tendons that the fascicles enter in points, a film of fascia, and a border that sinks
+     into the skin over a few millimetres (fEd = metres to the border). Light bands run along the fibres while the length changes: toward the
+     belly when it shortens, toward the tendons when it lengthens; each has a sharp front and a long tail, so its direction shows. */
   const FIB_DECL = [
-    'uniform vec4 uTend; uniform float uBump; uniform float uInscr; uniform vec3 uTendCol; uniform float uShape;',
-    'varying vec3 vFib;',
+    'uniform float uBump; uniform vec3 uTendCol;',
+    'varying vec4 vFib, vTint, vGlow, uTend, vMove;',   // place in the muscle + border · tint + effort · glow + intersections · where the tendons start and end · length, phase, cue, alpha
+    'varying float vSwell;',
+    '#define uInscr vGlow.w',
     'float fHash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }',
     'float fNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);',
     '  return mix(mix(fHash(i), fHash(i + vec2(1.0, 0.0)), f.x), mix(fHash(i + vec2(0.0, 1.0)), fHash(i + vec2(1.0, 1.0)), f.x), f.y); }'
   ].join('\n');
   const FIB_COLOR = [
-    'float fa = vFib.x, fv = vFib.y, fz = vFib.z;',
-    /* overlay muscles: discard outside a lens-shaped outline, so the edge is smooth whatever the triangles */
-    'if (uShape > 0.5) { float hw = uShape > 1.5 ? 0.5 : 0.5 * pow(max(sin(3.14159265 * clamp(fv, 0.0, 1.0)), 0.0), 0.45);',
-    '  if (fv < 0.0 || fv > 1.0 || abs(fz - 0.5) > hw) discard; fz = 0.5 + (fz - 0.5) * 0.5 / max(hw, 0.001); }',
-    'float fWarp = fa + 0.55 * fNoise(vec2(fa * 0.5, fv * 1.6)) + 0.10 * fNoise(vec2(fa * 1.9, fv * 4.5));',
-    'float fAA = 1.0 - smoothstep(0.16, 0.85, fwidth(fWarp));',
-    'float fRidge = smoothstep(0.0, 0.42, abs(sin(3.14159265 * fWarp)));',
-    'float fFine = fNoise(vec2(fWarp * 4.0, fv * 1.5));',
-    'float fId = fHash(vec2(floor(fWarp), 7.0));',
-    'float fH = mix(0.8, fRidge * (0.84 + 0.16 * fFine), fAA);',
-    'float fJ = (fNoise(vec2(fa * 1.7, 3.1)) - 0.5) * 0.10 + (fNoise(vec2(fa * 6.0, 9.7)) - 0.5) * 0.035;',
-    'float fBelly = smoothstep(uTend.x, uTend.y, fv + fJ) * (1.0 - smoothstep(uTend.z, uTend.w, fv + fJ));',
-    'if (uInscr > 0.5) { float fb = abs(fract(fv * uInscr + 0.5) - 0.5); fBelly *= smoothstep(0.035, 0.10, fb + fJ * 0.4); }',
-    'float fEdge = smoothstep(0.0, 0.07, min(fz, 1.0 - fz));',
-    'vec3 fTendC = uTendCol * (0.90 + 0.10 * fNoise(vec2(fa * 5.0, fv * 30.0))) * mix(0.86, 1.0, fH);',
-    'diffuseColor.rgb *= mix(0.60, 1.05, fH) * mix(0.90, 1.05, fNoise(vec2(fa * 0.35, fv * 2.2))) * mix(1.0, mix(0.90, 1.06, fId), fAA);',
-    'diffuseColor.rgb = mix(fTendC, diffuseColor.rgb, fBelly);',
-    'diffuseColor.rgb *= mix(0.68, 1.0, fEdge);'
+    'float fUnder = (vFib.w > 0.0) == gl_FrontFacing ? 0.0 : 1.0;',   // the underside of a sheet that stands off the body: shown as skin
+    'float fa = vFib.x, fv = vFib.y, fEd = abs(vFib.w), fEff = vTint.a, fLong = clamp((vMove.x - 1.0) * 5.0, -1.0, 1.0);',
+    'float fWave = 1.0 - 0.55 * max(fLong, 0.0);',   // stretched fibres lie straighter
+    'float fWarp = 1.7 * (fa + fWave * (0.75 * fNoise(vec2(fa * 0.45, fv * 1.4)) + 0.22 * fNoise(vec2(fa * 1.7, fv * 4.0))));',
+    'float fPx = fwidth(fWarp), fAA = 1.0 - smoothstep(0.16, 0.8, fPx), fAA2 = 1.0 - smoothstep(0.04, 0.2, fPx);',
+    'float fId = fHash(vec2(floor(fWarp), 7.0)), fStrand = fNoise(vec2(fWarp * 4.0, fv * 2.5 + fId * 9.0));',
+    'float fDeep = smoothstep(0.15, 0.85, fNoise(vec2(fWarp * 0.8 + 4.0, fv * 3.0)));',   // some bundles part, others run together
+    'float fSin = sin(3.14159265 * fract(fWarp)), fRound = 1.0 - (1.0 - fSin) * (1.0 - fSin) * (1.0 - fSin); fRound = mix(0.8, mix(0.72, 1.0, fDeep) * fRound + mix(0.28, 0.0, fDeep), fAA);',   // 0 in the groove, 1 on top of the bundle
+    'float fFine = mix(0.5, 0.5 + 0.5 * cos(6.2831853 * (fWarp * 3.0 + 0.7 * fStrand)), fAA2);',
+    'float fJ = (fNoise(vec2(fa * 0.9, 3.1)) - 0.5) * 0.07;',
+    'float fB = smoothstep(uTend.x, uTend.y + 0.07, fv + fJ) * (1.0 - smoothstep(uTend.z - 0.07, uTend.w, fv + fJ));',
+    'float fBelly = clamp(fB + (fRound - 0.7) * 1.5 * fB * (1.0 - fB) + (fStrand - 0.5) * 1.1 * fB * (1.0 - fB), 0.0, 1.0); fBelly = fBelly * fBelly * (3.0 - 2.0 * fBelly);',
+    'if (uInscr > 0.5) { float fb = abs(fract(fv * uInscr + 0.5) - 0.5); fBelly *= smoothstep(0.02, 0.10, fb + fJ * 0.5); }',
+    'float fMid = 0.5 * (uTend.y + uTend.z), fHalf = max(0.1, 0.5 * (uTend.z - uTend.y)), fOff = (fv - fMid) / fHalf;',
+    'float fCore = exp(-fOff * fOff * 1.3);',
+    /* colour gathers in the belly and spreads toward the ends with effort */
+    'vec3 fMus = vTint.rgb * mix(1.0, mix(0.80 + 0.34 * fEff, 1.04, fCore), step(0.01, fEff));',
+    'fMus = mix(fMus, vec3(dot(fMus, vec3(0.34, 0.5, 0.16))) * vec3(1.32, 1.12, 1.0) + 0.05, 0.26 * max(fLong, 0.0) * (1.0 - 0.5 * fEff) + 0.10 * (1.0 - fCore) * (1.0 - fEff));',
+    'fMus *= mix(vec3(0.70, 0.62, 0.62), vec3(1.0), fRound) * mix(0.92, 1.04, fFine) * mix(0.90, 1.06, fStrand) * mix(1.0, mix(0.94, 1.05, fId), fAA) * mix(0.92, 1.07, fNoise(vec2(fa * 0.35, fv * 2.2)));',
+    'if (abs(vMove.z) > 0.004) {',
+    '  float fX = fract(abs(fOff) * fHalf * 3.2 + vMove.y + 0.42 * fNoise(vec2(fWarp * 0.55, 21.0))); fX = vMove.z > 0.0 ? fX : 1.0 - fX;',
+    '  float fBand = smoothstep(0.0, 0.16, fX) * (1.0 - fX) * (1.0 - fX) * (0.55 + 0.9 * fStrand) * smoothstep(0.02, 0.30, abs(fOff)) * abs(vMove.z) * fBelly;',
+    '  fMus = mix(fMus, fMus * 1.25 + vec3(0.17, 0.13, 0.11), fBand); }',
+    'vec3 fTendC = uTendCol * mix(vec3(0.80, 0.75, 0.70), vec3(1.0), 0.35 + 0.65 * fEff) * (0.88 + 0.12 * fStrand) * mix(0.84, 1.02, fRound);',
+    'diffuseColor.rgb = mix(fTendC, fMus, fBelly);',
+    'float fRag = fEd + (fNoise(vec2(fa * 1.6, fv * 5.0)) - 0.5) * 0.0035;',
+    'diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.52, 0.40, 0.38), vec3(1.0), smoothstep(0.001, 0.011, fRag)), 0.35 + 0.65 * fBelly);',   // the crease between neighbours
+    'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.61, 0.55, 0.49), fUnder);',
+    'diffuseColor.a = vMove.w * smoothstep(0.0, mix(0.0055, 0.0045, fBelly), fRag) * mix(smoothstep(0.0, 0.07, min(fv, 1.0 - fv) + fJ * 0.4), 1.0, fBelly);',
+    'if (diffuseColor.a < 0.012 || fUnder * step(vMove.w, 0.6) > 0.5) discard;'
   ].join('\n');
-  const FIB_ROUGH = 'roughnessFactor = clamp(roughnessFactor - 0.14 * (1.0 - fBelly) + 0.18 * (1.0 - fH), 0.06, 1.0);';
+  const FIB_ROUGH = 'roughnessFactor = clamp(roughnessFactor + 0.10 * (1.0 - fRound) - 0.06 * fEff - 0.10 * (1.0 - fBelly) * fEff + 0.10 * (0.5 - fStrand), 0.08, 1.0);';
   const FIB_NORMAL = [
-    /* relief from an analytic derivative: the groove is a sine of fWarp, so thin fibres don't alias */
-    '{ vec2 fD = 3.14159265 * sin(6.2831853 * fWarp) * vec2(dFdx(fWarp), dFdy(fWarp)) * uBump * (0.35 + 0.65 * fBelly) * (1.0 - smoothstep(0.10, 0.45, fwidth(fWarp)));',
+    'if (fUnder > 0.5) normal = -normal;',   // lit as the skin it stands for
+    /* relief as the slope of a height in metres: bundles, fine fibres, the swelling of the belly and a rounded border */
+    '{ vec2 fDw = vec2(dFdx(fWarp), dFdy(fWarp)), fDv = vec2(dFdx(fv), dFdy(fv)), fDe = vec2(dFdx(fEd), dFdy(fEd));',
+    '  float fP = max(0.0, 1.0 - fOff * fOff), fIn = smoothstep(0.0, 0.03, fEd);',
+    '  vec2 fD = fDw * (3.14159265 * uBump * sin(6.2831853 * fWarp) * fAA * (0.25 + 0.75 * fDeep) * (0.3 + 0.7 * fBelly) - 0.00055 * sin(6.2831853 * (fWarp * 3.0 + 0.7 * fStrand)) * fAA2)',
+    '    - fDv * (vSwell * fIn * 4.0 * fP * fOff / fHalf) + fDe * (0.42 * exp(-fEd / 0.006) + vSwell * fP * fP * 40.0 * (fIn - fIn * fIn));',
     '  vec3 fSx = dFdx(-vViewPosition), fSy = dFdy(-vViewPosition);',
     '  vec3 fR1 = cross(fSy, normal), fR2 = cross(normal, fSx);',
     '  float fDet = dot(fSx, fR1) * (gl_FrontFacing ? 1.0 : -1.0);',
     '  normal = normalize(abs(fDet) * normal - sign(fDet) * (fD.x * fR1 + fD.y * fR2)); }'
   ].join('\n');
+  /* fascia: a thin pale film that shows at a slant */
+  const FIB_FILM = 'totalEmissiveRadiance += vGlow.rgb + diffuseColor.rgb * vec3(0.55, 0.5, 0.5) * pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 3.0) * 0.35;';
+  /* All the muscles of an exercise are one mesh. Each vertex holds two poses (position/normal and posB/nrmB, blended by uMix), where it is
+     in its muscle — fib = (fascicle, along 0..1, across 0..1, share of the trunk 0..1) — and mid = (which muscle, metres to its border, negative
+     where the normal points inward). uMus has five vec4 per muscle: [colour, alpha] [glow, tendinous intersections] [tendons]
+     [effort 0..1, selected 0..1, fx x, fx y] [length, phase of the bands, strength of the bands (+ shortening, − lengthening), swell in metres]. */
+  const MAX_MUS = 24, MUS_V4 = 5;
+  const MUSCLE_VERT = {
+    '#include <common>': 'attribute vec3 posB, nrmB; attribute vec4 fib; attribute vec2 mid;\nuniform float uMix; uniform vec4 uMus[' + MAX_MUS * MUS_V4 + '];\n' +
+      'varying vec4 vFib, vTint, vGlow, uTend, vMove; varying float vSwell;\n#include <common>',
+    '#include <beginnormal_vertex>': '#include <beginnormal_vertex>\nobjectNormal = normalize(mix(objectNormal, nrmB, uMix));',
+    '#include <begin_vertex>': [
+      '#include <begin_vertex>',
+      'transformed = mix(transformed, posB, uMix); int im = int(mid.x + 0.5) * ' + MUS_V4 + '; vec4 mTint = uMus[im], mFx = uMus[im + 3], mMove = uMus[im + 4];',
+      'vFib = vec4(fib.xyz, mid.y); vTint = vec4(mTint.rgb, mFx.x); vGlow = uMus[im + 1]; uTend = uMus[im + 2]; vMove = vec4(mMove.xyz, mTint.a); vSwell = mMove.w;',
+      /* the belly rises along the normal, nothing at the border and at the tendons */
+      'float mOff = (fib.y - 0.5 * (uTend.y + uTend.z)) / max(0.1, 0.5 * (uTend.z - uTend.y)), mP = max(0.0, 1.0 - mOff * mOff);',
+      'transformed += objectNormal * sign(mid.y) * mMove.w * mP * mP * smoothstep(0.0, 0.03, abs(mid.y));'
+    ].join('\n'),
+    /* hidden: outside the picture. Selected: a little closer, so that what lies over it does not cover it */
+    '#include <project_vertex>': '#include <project_vertex>\nif (mTint.a < 0.012) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); else gl_Position.z += projectionMatrix[3][2] * 0.03 * mFx.y / gl_Position.w;'
+  };
+  const TENDON = col(0xEBE1D2);
+  const MUS = { uMix: { value: 0 }, uMus: { value: new Float32Array(MAX_MUS * MUS_V4 * 4) }, uBump: { value: 0.00030 }, uTendCol: { value: TENDON } };
   function fibreShader(shader) {
-    const u = this.userData.u;
-    for (const k in u) shader.uniforms[k] = u[k];
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', 'attribute vec3 fib;\nvarying vec3 vFib;\n#include <common>')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFib = fib;');
+    for (const k in MUS) shader.uniforms[k] = MUS[k];
+    for (const k in MUSCLE_VERT) shader.vertexShader = shader.vertexShader.replace(k, MUSCLE_VERT[k]);
+    E.live(shader, LIVE, 'fib.w');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', FIB_DECL + '\n#include <common>')
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + FIB_COLOR)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + FIB_ROUGH)
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + FIB_NORMAL);
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + FIB_NORMAL)
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + FIB_FILM);
   }
-  const TENDON = col(0xF2ECDF);
-  function muscleMat(cfg) {
+  function muscleMat(onSkin) {
     const m = new THREE.MeshPhysicalMaterial({
-      color: NEUTRAL.clone(), roughness: 0.48, metalness: 0, side: THREE.DoubleSide,
-      clearcoat: 0.3, clearcoatRoughness: 0.4
+      color: 0xffffff, roughness: 0.5, metalness: 0, side: THREE.DoubleSide, transparent: true,
+      clearcoat: 0.32, clearcoatRoughness: 0.36
     });
     m.envMapIntensity = 0.5;
-    m.userData.u = {
-      uTend: { value: new THREE.Vector4(cfg.tend[0], cfg.tend[1], cfg.tend[2], cfg.tend[3]) },
-      uBump: { value: 0.0011 }, uInscr: { value: cfg.inscr || 0 }, uTendCol: { value: TENDON }, uShape: { value: cfg.shape || 0 }
-    };
-    if (cfg.shape) { m.polygonOffset = true; m.polygonOffsetFactor = -2; m.polygonOffsetUnits = -2; }
+    if (onSkin) { m.polygonOffset = true; m.polygonOffsetFactor = -2; m.polygonOffsetUnits = -2; }
     m.extensions = { derivatives: true };
     m.onBeforeCompile = fibreShader;
     return m;
   }
+  const muscleMats = [muscleMat(false), muscleMat(true)];   // over the torso and arms; on the skin of the legs
 
-  function register(keyName, sd, obj) {
-    const cfg = FIB[keyName];
-    obj.key = keyName; obj.side = sd; obj.mesh.userData.key = keyName; obj.mesh.frustumCulled = false;
-    obj.mesh.material = muscleMat(cfg); obj.initFib(cfg.F);
-    scene.add(obj.mesh); allObjs.push(obj);
-    (M[keyName] = M[keyName] || {}); (M[keyName][sd] = M[keyName][sd] || []).push(obj);
+  /* A recipe makes one side of a muscle the first time an exercise needs it. trunk = [a, b]: along the muscle (0 origin … 1 insertion),
+     it moves with the trunk up to a and with the limb from b on. Muscles laid on the skin take it from the skin itself. */
+  const RECIPE = {};
+  function register(keyName, sd, trunk, make) {
+    const R = RECIPE[keyName] = RECIPE[keyName] || { '-1': [], 1: [] };
+    R[sd].push(() => { const o = make(); o.key = keyName; o.side = sd; o.trunk = trunk; o.anchor = [0, 0, 0]; o.normal = [0, 0, 1]; allObjs.push(o); return o; });
   }
+  const objsOf = (key) => {
+    if (!M[key]) {
+      M[key] = { '-1': RECIPE[key][-1].map((f) => f()), 1: RECIPE[key][1].map((f) => f()) };
+      LOOK[key] = { color: new THREE.Color(), emissive: new THREE.Color(), visible: true, alpha: 1, fx: [0, 0], length: 1, swell: 0, phase: 0, cue: 0, focus: 0 };
+    }
+    return M[key];
+  };
+  const along = (trunk, v) => 1 - V.smooth((v - trunk[0]) / (trunk[1] - trunk[0]));
+
+  /* Every muscle shape has: n vertices, idx triangles, fib(F, out) to describe its vertices to the shader, and
+     pose(c, S, P, Nr), which writes positions and normals for a pose and returns anchor and normal of its label (six numbers). */
 
   /* Sheet: Kf fibres × N samples, resting on the torso.
-     span = [t0, t1] when the sheet is part of a larger muscle (the lat regions). */
-  function Sheet(Kf, N, build, span) {
-    const g = new THREE.BufferGeometry();
-    const pos = new Float32Array(Kf * N * 3), idx = [];
+     span = [t0, t1] when the sheet is part of a larger muscle (the lat regions). joined: 1 its first fibre, 2 its last one, 3 both run beside a neighbour of the same muscle. */
+  function Sheet(Kf, N, build, span, joined) {
+    const idx = [];
     for (let k = 0; k < Kf - 1; k++) for (let i = 0; i < N - 1; i++) {
       const a = k * N + i, b = a + 1, c = a + N, d = c + 1; idx.push(a, c, b, b, c, d);
     }
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(idx);
-    this.mesh = new THREE.Mesh(g); this.Kf = Kf; this.N = N; this.build = build; this.pos = pos; this.span = span || [0, 1];
-    this.anchor = [0, 0, 0]; this.normal = [0, 0, 1];
+    this.n = Kf * N; this.idx = idx; this.Kf = Kf; this.N = N; this.build = build; this.span = span || [0, 1];
+    this.grid = [Kf, N, !(joined & 1) && this.span[0] === 0, !(joined & 2) && this.span[1] === 1, true, true];   // rows, columns and which of its four sides are borders of the muscle
   }
-  Sheet.prototype.initFib = function (F) {
-    const Kf = this.Kf, N = this.N, fb = new Float32Array(Kf * N * 3);
+  Sheet.prototype.fib = function (F, fb) {
+    const Kf = this.Kf, N = this.N;
     for (let k = 0; k < Kf; k++) for (let i = 0; i < N; i++) {
-      const o = (k * N + i) * 3, t = V.lerp(this.span[0], this.span[1], k / (Kf - 1));
-      fb[o] = t * F; fb[o + 1] = i / (N - 1); fb[o + 2] = t;
+      const o = (k * N + i) * 4, t = V.lerp(this.span[0], this.span[1], k / (Kf - 1)), v = i / (N - 1);
+      fb[o] = t * F; fb[o + 1] = v; fb[o + 2] = t; fb[o + 3] = along(this.trunk, v);
     }
-    this.mesh.geometry.setAttribute('fib', new THREE.BufferAttribute(fb, 3));
   };
-  Sheet.prototype.update = function (c) {
-    const r = this.build(c), Kf = this.Kf, N = this.N, pos = this.pos;
+  Sheet.prototype.pose = function (c, S, pos, nr) {
+    const r = this.build(c), Kf = this.Kf, N = this.N; let anchor, normal;
     const ak = (r.anchorK != null ? r.anchorK : 0.5), ai = Math.round((r.anchorV != null ? r.anchorV : 0.45) * (N - 1)), akk = Math.round(ak * (Kf - 1));
     for (let k = 0; k < Kf; k++) {
       const pts = crSample(r.fibres[k], N), kq = k / (Kf - 1);
@@ -998,36 +822,32 @@
         const w = K.toWorld(c.fr, l), o = (k * N + i) * 3;
         pos[o] = w[0]; pos[o + 1] = w[1]; pos[o + 2] = w[2];
         if (k === akk && i === ai) {
-          this.anchor = w;
-          const s = K.section(l[1]);
-          this.normal = V.norm(K.dirWorld(c.fr, r.center ? V.sub(l, r.center) : [l[0], 0, l[2] - s.zc]));
+          anchor = w; this.anchorI = k * N + i; const s = K.section(l[1]);
+          normal = V.norm(K.dirWorld(c.fr, r.center ? V.sub(l, r.center) : [l[0], 0, l[2] - s.zc]));
         }
       }
     }
-    const g = this.mesh.geometry; g.attributes.position.needsUpdate = true; g.computeVertexNormals(); g.boundingSphere = null;
+    E.vertexNormals(pos, this.idx, this.n, nr);
+    return anchor.concat(normal);
   };
 
   /* Spindle: flattened tube along a curve, with its belly in the middle.
      Each ring repeats its first vertex so the fibres close without a seam. */
   function Spindle(N, Mr, build) {
-    const g = new THREE.BufferGeometry(), C = Mr + 1;
-    const pos = new Float32Array(N * C * 3), idx = [];
+    const C = Mr + 1, idx = [];
     for (let i = 0; i < N - 1; i++) for (let j = 0; j < Mr; j++) {
       const a = i * C + j, b = a + 1, c = a + C, d = c + 1; idx.push(a, c, b, b, c, d);
     }
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(idx);
-    this.mesh = new THREE.Mesh(g); this.N = N; this.Mr = Mr; this.build = build; this.pos = pos;
-    this.anchor = [0, 0, 0]; this.normal = [0, 0, 1];
+    this.n = N * C; this.idx = idx; this.N = N; this.Mr = Mr; this.build = build; this.grid = [N, C, true, true, false, false];
   }
-  Spindle.prototype.initFib = function (F) {
-    const N = this.N, C = this.Mr + 1, fb = new Float32Array(N * C * 3);
+  Spindle.prototype.fib = function (F, fb) {
+    const N = this.N, C = this.Mr + 1;
     for (let i = 0; i < N; i++) for (let j = 0; j < C; j++) {
-      const o = (i * C + j) * 3; fb[o] = (j / this.Mr) * F; fb[o + 1] = i / (N - 1); fb[o + 2] = 0.5;
+      const o = (i * C + j) * 4, v = i / (N - 1); fb[o] = (j / this.Mr) * F; fb[o + 1] = v; fb[o + 2] = 0.5; fb[o + 3] = along(this.trunk, v);
     }
-    this.mesh.geometry.setAttribute('fib', new THREE.BufferAttribute(fb, 3));
   };
-  Spindle.prototype.update = function (c) {
-    const r = this.build(c), N = this.N, Mr = this.Mr, C = Mr + 1, pos = this.pos;
+  Spindle.prototype.pose = function (c, S, pos, nr) {
+    const r = this.build(c), N = this.N, Mr = this.Mr, C = Mr + 1; let anchor, normal;
     const pts = crSample(r.ctrl, N); let nPrev = [0, 0, 1];
     for (let i = 0; i < N; i++) {
       const v = i / (N - 1), p = pts[i];
@@ -1040,18 +860,38 @@
         const a = 2 * Math.PI * j / Mr, cs = Math.cos(a) * rt, sn = Math.sin(a) * rw, o = (i * C + j) * 3;
         pos[o] = p[0] + n[0] * cs + b[0] * sn; pos[o + 1] = p[1] + n[1] * cs + b[1] * sn; pos[o + 2] = p[2] + n[2] * cs + b[2] * sn;
       }
-      if (i === Math.round((r.anchorV != null ? r.anchorV : 0.5) * (N - 1))) { this.anchor = V.add(p, V.mul(n, rt)); this.normal = n; }
+      if (i === Math.round((r.anchorV != null ? r.anchorV : 0.5) * (N - 1))) { anchor = V.add(p, V.mul(n, rt)); normal = n; this.anchorI = i * C; }
     }
-    const g = this.mesh.geometry; g.attributes.position.needsUpdate = true; g.computeVertexNormals(); g.boundingSphere = null;
-    const nr = g.attributes.normal.array;   // the seam shares one normal
-    for (let i = 0; i < N; i++) {
+    E.vertexNormals(pos, this.idx, this.n, nr);
+    for (let i = 0; i < N; i++) {   // the seam shares one normal
       const a = i * C * 3, z = (i * C + Mr) * 3;
       for (let k = 0; k < 3; k++) { const m = nr[a + k] + nr[z + k]; nr[a + k] = nr[z + k] = m; }
       const l = Math.hypot(nr[a], nr[a + 1], nr[a + 2]) || 1;
       for (let k = 0; k < 3; k++) { nr[a + k] /= l; nr[z + k] /= l; }
     }
+    return anchor.concat(normal);
   };
 
+  /* Metres from each vertex to the border of its muscle, measured along the grid; near a corner the two distances join, which rounds it off.
+     Negative where the normals of the mesh point inward. */
+  function rimOf(o, P, nr, normal) {
+    const [R, C, r0, r1, c0, c1] = o.grid, inv = new Float32Array(o.n), out = new Float32Array(o.n);
+    const walk = (count, len, at, first, last) => {
+      for (let q = 0; q < count; q++) [first, last].forEach((real, back) => {
+        if (!real) return; let d = 0;
+        for (let j = 0; j < len; j++) {
+          const a = at(q, back ? len - 1 - j : j) * 3;
+          if (j) { const b = at(q, back ? len - j : j - 1) * 3; d += Math.hypot(P[a] - P[b], P[a + 1] - P[b + 1], P[a + 2] - P[b + 2]); }
+          inv[a / 3] += 1 / (d * d + 1e-10);
+        }
+      });
+    };
+    walk(R, C, (r, c) => r * C + c, c0, c1); walk(C, R, (c, r) => r * C + c, r0, r1);
+    const i = o.anchorI * 3, sign = nr[i] * normal[0] + nr[i + 1] * normal[1] + nr[i + 2] * normal[2] < 0 ? -1 : 1;
+    if (o.Mr) for (let j = 0; j < o.n; j++) { const d = 0.018 * Math.max(0, Math.cos(2 * Math.PI * (j % C) / o.Mr) + 0.5); inv[j] += 1 / (d * d + 1e-10); }   // a spindle sinks into the limb where it turns under
+    for (let j = 0; j < o.n; j++) out[j] = sign * (Math.min(0.08, 1 / Math.sqrt(inv[j])) + 1e-5);
+    return out;
+  }
 
   /* ---------- muscles drawn on the real skin (legs and buttocks) ----------
      A patch of the body mesh is copied, pushed out a few millimetres and moved with the same bone weights as the skin,
@@ -1094,37 +934,52 @@
     }
     return best;
   }
+  const spanOf = (f, g) => { const a = g(RIDX[f] * 3), b = g(RIDX[f + 1] * 3), c = g(RIDX[f + 2] * 3); return [Math.min(a, b, c), Math.max(a, b, c)]; };
+  /* The skin around a thigh or a shin, filed by the distance along the bone. Shared by all the muscles of that limb. */
+  const slabs = {};
+  function limbSlabs(a, b, sd, F) {
+    const Ax = F.A[0], Ay = F.A[1], Az = F.A[2], ux = F.ax[0], uy = F.ax[1], uz = F.ax[2], t = (v) => ((RP[v] - Ax) * ux + (RP[v + 1] - Ay) * uy + (RP[v + 2] - Az) * uz) / F.L;
+    return (slabs[a + b + sd] = slabs[a + b + sd] || new E.Slabs(TRIS, (f) => {
+      const vi = RIDX[f], v = vi * 3, l = t(v) * F.L; if (l < -0.2 * F.L || l > 1.2 * F.L || RP[v] * sd < -0.01) return null;
+      let arm = 0; for (let k = 0; k < 4; k++) if (ARMSEG[RSI[vi * 4 + k]]) arm += RSW[vi * 4 + k];
+      if (arm > 0.2 || Math.hypot(RP[v] - Ax - ux * l, RP[v + 1] - Ay - uy * l, RP[v + 2] - Az - uz * l) >= 0.2) return null;
+      return spanOf(f, t);
+    }, 120));
+  }
   function Overlay(def, sd) {
     const NU = def.nu || 14, NV = def.nv || 36, n = (NU + 1) * (NV + 1);
-    let ray, cand;
+    let ray, near;   // near(ac, al): the triangles that ray can reach (all rays of a row lie in one plane)
     if (def.glute) {
       /* back view: from the sacrum (medial, high) to the outer thigh (lateral, low) */
       const O = [0.015, 0.075], I = [0.19, -0.125], dd = V.norm([I[0] - O[0], I[1] - O[1], 0]), Lg = Math.hypot(I[0] - O[0], I[1] - O[1]), perp = [-dd[1], dd[0]];
       ray = (ac, al) => {
         const w = def.width(al), x = O[0] + dd[0] * al * Lg + perp[0] * (ac - 0.5) * w, y = O[1] + dd[1] * al * Lg + perp[1] * (ac - 0.5) * w;
-        return [[x * sd, y, 0.02], [0, 0, -1]];
+        const f = Math.max(0, (x - 0.08) / 0.1);   // straight back over the buttock, then fanning out round the side of the hip
+        return [[Math.min(x, 0.08) * sd, y, -0.02], [Math.sin(f) * sd, 0, -Math.cos(f)]];
       };
-      cand = TRIS.filter((f) => { const a = RIDX[f] * 3; return RP[a] * sd > -0.01 && RP[a + 2] < 0.03 && RP[a + 1] > -0.3 && RP[a + 1] < 0.22 && Math.abs(RP[a]) < 0.3; });
+      const S = new E.Slabs(TRIS, (f) => {
+        const a = RIDX[f] * 3; return RP[a] * sd > -0.01 && RP[a + 2] < 0.1 && RP[a + 1] > -0.3 && RP[a + 1] < 0.22 && Math.abs(RP[a]) < 0.3 ? spanOf(f, (v) => RP[v + 1]) : null;
+      }, 80);
+      near = (r) => S.near(r[0][1]);
+    } else if (def.face) {
+      /* trunk: rays straight back or forward, from the middle of the body */
+      ray = (ac, al) => { const w = rowsAt(def.x, al); return [[lp(w[1], w[2], ac) * sd, lp(def.y[0], def.y[1], al), 0], [0, 0, def.face]]; };
+      const S = new E.Slabs(TRIS, (f) => {
+        const a = RIDX[f] * 3; return RP[a] * sd > -0.03 && Math.abs(RP[a]) < 0.12 && RP[a + 2] * def.face > -0.02 && RP[a + 1] > def.y[0] - 0.05 && RP[a + 1] < def.y[1] + 0.05 ? spanOf(f, (v) => RP[v + 1]) : null;
+      }, 80);
+      near = (r) => S.near(r[0][1]);
     } else {
       const F = limbFrame(def.a, def.b, sd);
       ray = (ac, al) => {
         const r = rowsAt(def.rows, al), th = (r[1] + (r[2] - r[1]) * ac) * Math.PI / 180;
         return [V.add(F.A, V.mul(F.ax, r[0] * F.L)), V.add(V.mul(F.fwd, Math.cos(th)), V.mul(F.lat, Math.sin(th)))];
       };
-      const tA = def.rows[0][0] - 0.12, tB = def.rows[def.rows.length - 1][0] + 0.12;
-      cand = TRIS.filter((f) => {
-        let arm = 0; const vi = RIDX[f];
-        for (let k = 0; k < 4; k++) if (ARMSEG[RSI[vi * 4 + k]]) arm += RSW[vi * 4 + k];
-        if (arm > 0.2) return false;
-        const p = [RP[vi * 3], RP[vi * 3 + 1], RP[vi * 3 + 2]], dp = V.sub(p, F.A), t = V.dot(dp, F.ax) / F.L;
-        if (t < tA || t > tB || p[0] * sd < -0.01) return false;
-        return V.len(V.sub(dp, V.mul(F.ax, t * F.L))) < 0.2;
-      });
+      const S = limbSlabs(def.a, def.b, sd, F); near = (r, al) => S.near(rowsAt(def.rows, al)[0]);
     }
     this.rest = new Float32Array(n * 3); this.si = new Uint16Array(n * 4); this.sw = new Float32Array(n * 4); this.ac = new Float32Array(n * 2);
     const ok = new Uint8Array(n), skinN = new Float32Array(n * 3), kpk = def.peak ? Math.log(0.5) / Math.log(def.peak) : 1;
     for (let jv = 0; jv <= NV; jv++) for (let iu = 0; iu <= NU; iu++) {
-      const j = jv * (NU + 1) + iu, ac = iu / NU, al = jv / NV, r = ray(ac, al), h = rayHit(r[0], r[1], cand);
+      const j = jv * (NU + 1) + iu, ac = iu / NU, al = jv / NV, r = ray(ac, al), h = rayHit(r[0], r[1], near(r, al));
       this.ac[j * 2] = ac; this.ac[j * 2 + 1] = al;
       if (!h) continue;
       ok[j] = 1;
@@ -1157,37 +1012,36 @@
     }
     if (out < 0) for (let f = 0; f < idx.length; f += 3) { const q = idx[f + 1]; idx[f + 1] = idx[f + 2]; idx[f + 2] = q; }
     this.anchorI = Math.round((def.anchorV || 0.5) * NV) * (NU + 1) + Math.round(NU / 2);
-    const g = new THREE.BufferGeometry();
-    this.pos = new Float32Array(n * 3);
-    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3)); g.setIndex(idx);
-    this.mesh = new THREE.Mesh(g); this.mesh.castShadow = false; this.mesh.userData.noCast = true;
-    this.anchor = [0, 0, 0]; this.normal = [0, 0, 1]; this.n = n; this.def = def; this.ok = ok;
+    this.n = n; this.idx = idx; this.def = def; this.onSkin = !def.face;   // those of the trunk are drawn together with the sheets
+    this.grid = [NV + 1, NU + 1, true, true, true, true];
   }
-  Overlay.prototype.initFib = function (F) {
-    const fb = new Float32Array(this.n * 3);
+  Overlay.prototype.fib = function (F, fb) {
     /* penn: fibres slant toward the tendon; bip: bipennate, fibres meet a central tendon in a V */
     const penn = this.def.penn || 0, bip = this.def.bip;
     for (let j = 0; j < this.n; j++) {
-      const ac = this.ac[j * 2], al = this.ac[j * 2 + 1];
-      fb[j * 3] = (bip ? Math.abs(ac - 0.5) * 2 : ac) * F + al * penn * F; fb[j * 3 + 1] = al; fb[j * 3 + 2] = ac;
+      const ac = this.ac[j * 2], al = this.ac[j * 2 + 1]; let tr = 0;
+      for (let k = 0; k < 4; k++) if (this.si[j * 4 + k] <= SI.clavR) tr += this.sw[j * 4 + k];
+      fb[j * 4] = (bip ? Math.abs(ac - 0.5) * 2 : ac) * F + al * penn * F; fb[j * 4 + 1] = al; fb[j * 4 + 2] = ac; fb[j * 4 + 3] = tr;
     }
-    this.mesh.geometry.setAttribute('fib', new THREE.BufferAttribute(fb, 3));
   };
-  Overlay.prototype.update = function () {
-    const R = this.rest, P = this.pos, SI2 = this.si, SW2 = this.sw;
+  Overlay.prototype.pose = function (c, S, P, nr) {
+    const R = this.rest, SI2 = this.si, SW2 = this.sw, e = S.mats;   // the bones of the sample being solved
     for (let j = 0; j < this.n; j++) {
       const x = R[j * 3], y = R[j * 3 + 1], z = R[j * 3 + 2]; let px = 0, py = 0, pz = 0;
       for (let k = 0; k < 4; k++) {
-        const w = SW2[j * 4 + k]; if (!w) continue;
-        const e = bones[SI2[j * 4 + k]].matrix.elements;
-        px += w * (e[0] * x + e[4] * y + e[8] * z + e[12]); py += w * (e[1] * x + e[5] * y + e[9] * z + e[13]); pz += w * (e[2] * x + e[6] * y + e[10] * z + e[14]);
+        const w = SW2[j * 4 + k], o = SI2[j * 4 + k] * 16; if (!w) continue;
+        px += w * (e[o] * x + e[o + 4] * y + e[o + 8] * z + e[o + 12]); py += w * (e[o + 1] * x + e[o + 5] * y + e[o + 9] * z + e[o + 13]); pz += w * (e[o + 2] * x + e[o + 6] * y + e[o + 10] * z + e[o + 14]);
       }
       P[j * 3] = px; P[j * 3 + 1] = py; P[j * 3 + 2] = pz;
     }
-    const g = this.mesh.geometry; g.attributes.position.needsUpdate = true; g.computeVertexNormals(); g.boundingSphere = null;
-    const a = this.anchorI, nr = g.attributes.normal.array;
-    this.anchor = [P[a * 3], P[a * 3 + 1], P[a * 3 + 2]]; this.normal = [nr[a * 3], nr[a * 3 + 1], nr[a * 3 + 2]];
+    E.vertexNormals(P, this.idx, this.n, nr);
+    const a = this.anchorI * 3; return [P[a], P[a + 1], P[a + 2], nr[a], nr[a + 1], nr[a + 2]];
   };
+  const TRUNK_MUSCLES = [
+    /* Either side of the spine, broad over the sacrum and thinning out toward the ribs; and the straight muscle of the belly. */
+    { key: 'erector', flat: 0.6, face: -1, y: [-0.005, 0.35], x: [[0, 0.012, 0.044], [0.3, 0.013, 0.068], [0.65, 0.014, 0.064], [1, 0.016, 0.046]], thick: 0.0125, peak: 0.4, nu: 8, nv: 28, anchorV: 0.25 },
+    { key: 'abs', flat: 0.45, face: 1, y: [0.0, 0.325], x: [[0, 0.003, 0.042], [0.3, 0.004, 0.07], [0.7, 0.005, 0.078], [1, 0.007, 0.074]], thick: 0.0085, peak: 0.55, nu: 8, nv: 28 }
+  ];
   const LEG_MUSCLES = [
     /* Quadriceps. Rectus femoris: spindle down the front, bipennate, ends in the quadriceps tendon above the kneecap.
        Vastus lateralis: wide on the outer thigh, curving toward the kneecap. Vastus medialis: teardrop above the inner knee. */
@@ -1258,52 +1112,44 @@
     return L3(P[j], P[j + 1], x - j);
   }
 
+  const TRUNK = [2, 3], LIMB = [-2, -1], ON_ARM = [0.5, 0.97], DELT = [-0.2, 0.55];   // what each muscle moves with (see register)
   function buildMuscles(sd) {
-    register('latU', sd, latRegion(0, 0.36, 13));
-    register('latM', sd, latRegion(0.36, 0.70, 13));
-    register('latL', sd, latRegion(0.70, 1, 13));
+    register('latU', sd, ON_ARM, () => latRegion(0, 0.372, 13));
+    register('latM', sd, ON_ARM, () => latRegion(0.36, 0.712, 13));
+    register('latL', sd, ON_ARM, () => latRegion(0.70, 1, 13));
 
-    register('erector', sd, new Sheet(4, 18, (c) => {
-      const xs = [0.014, 0.03, 0.048, 0.064], ys = [0.0, 0.11, 0.22, 0.335];
-      return { fibres: xs.map((x) => ys.map((y) => K.backSurf(sd * x, y, 0))), off: (v, kq) => 0.003 + 0.008 * edge(kq) * Math.pow(Math.sin(Math.PI * v), 0.3), anchorV: 0.25 };
-    }));
-    register('rhomb', sd, new Sheet(11, 18, (c) => {
+    register('rhomb', sd, TRUNK, () => new Sheet(11, 18, (c) => {
       const f = [];
       for (let k = 0; k < 11; k++) { const q = k / 10, O = K.backSurf(sd * 0.01, lp(0.545, 0.41, q), 0), I = L3(c.sc.spineRoot, c.sc.infAngle, 0.05 + 0.75 * q); f.push([O, L3(O, I, 0.5), I]); }
       return { fibres: f, off: (v, kq) => 0.004 + 0.004 * Math.sin(Math.PI * v) * edge(kq) };
     }));
-    register('infra', sd, new Sheet(11, 20, (c) => {
+    register('infra', sd, [0.6, 1.4], () => new Sheet(11, 20, (c) => {
       const f = [];
       for (let k = 0; k < 11; k++) { const q = k / 10, O = L3(c.sc.spineRoot, c.sc.infAngle, 0.12 + 0.7 * q), I = V.add(c.G, [sd * 0.03, 0.012 - 0.012 * q, -0.036]); f.push([O, L3(O, I, 0.5), I]); }
       return { fibres: f, off: (v, kq) => 0.006 + 0.007 * Math.sin(Math.PI * v) * edge(kq) };
     }));
-    register('trapL', sd, new Sheet(15, 26, (c) => {
+    register('trapL', sd, TRUNK, () => new Sheet(15, 26, (c) => {
       const f = [];
-      for (let k = 0; k < 15; k++) { const q = k / 14, O = K.backSurf(sd * 0.01, lp(0.44, 0.225, q), 0), I = L3(c.sc.spineRoot, c.sc.spineLat, lp(0.5, 0.12, q)); f.push([O, L3(O, I, 0.5), I]); }
+      for (let k = 0; k < 15; k++) { const q = k / 14, O = K.backSurf(sd * 0.01, lp(0.452, 0.225, q), 0), I = L3(L3(c.sc.acromion, c.sc.spineRoot, 0.5), L3(c.sc.spineRoot, c.sc.spineLat, lp(0.5, 0.12, q)), Math.min(1, q / 0.35)); f.push([O, L3(O, I, 0.5), I]); }
       return { fibres: f, off: (v, kq) => 0.011 + 0.007 * Math.pow(Math.sin(Math.PI * v), 0.7) * edge(kq), anchorK: 0.4 };
-    }));
-    register('trapM', sd, new Sheet(12, 22, (c) => {
+    }, null, 1));
+    register('trapM', sd, TRUNK, () => new Sheet(12, 22, (c) => {
       const f = [];
       for (let k = 0; k < 12; k++) { const q = k / 11, O = K.backSurf(sd * 0.01, lp(0.545, 0.45, q), 0), I = L3(c.sc.acromion, c.sc.spineRoot, lp(0.02, 0.5, q)); f.push([O, L3(O, I, 0.5), I]); }
       return { fibres: f, off: (v, kq) => 0.012 + 0.007 * Math.pow(Math.sin(Math.PI * v), 0.7) * edge(kq) };
-    }));
-    register('trapU', sd, new Sheet(11, 22, (c) => {
+    }, null, 3));
+    register('trapU', sd, TRUNK, () => new Sheet(11, 22, (c) => {
       const f = [], clav = V.add(c.sc.acromion, [-sd * 0.06, -0.01, 0.04]);
       for (let k = 0; k < 11; k++) { const q = k / 10, O = K.backSurf(sd * 0.012, lp(0.655, 0.555, q), 0), I = L3(clav, c.sc.acromion, q); f.push([O, V.add(L3(O, I, 0.5), [0, 0.012, -0.012]), I]); }
       return { fibres: f, off: (v, kq) => 0.008 + 0.006 * Math.sin(Math.PI * v) * edge(kq) };
-    }));
-    register('pec', sd, new Sheet(15, 26, (c) => {
+    }, null, 2));
+    register('pec', sd, ON_ARM, () => new Sheet(15, 26, (c) => {
       const OR = [[0.11, 0.498], [0.035, 0.494], [0.012, 0.44], [0.012, 0.37], [0.03, 0.315]].map((p) => K.frontSurf(sd * p[0], p[1], 0));
       const f = [];
       for (let k = 0; k < 15; k++) { const q = k / 14, O = polyAt(OR, q), I = c.L(c.arm(lp(0.085, 0.115, q), 0.03, 0)); f.push([O, L3(O, I, 0.55), I]); }
       return { fibres: f, off: (v, kq) => 0.005 + 0.013 * Math.pow(Math.sin(Math.PI * v), 0.8) * edge(kq), anchorV: 0.35 };
     }));
-    register('abs', sd, new Sheet(4, 18, (c) => {
-      const xs = [0.006, 0.028, 0.05, 0.072], ys = [0.02, 0.12, 0.22, 0.31];
-      return { fibres: xs.map((x) => ys.map((y) => K.frontSurf(sd * x, y, 0))), off: (v, kq) => 0.003 + 0.006 * edge(kq) * Math.pow(Math.sin(Math.PI * v), 0.3) };
-    }));
-
-    register('teres', sd, new Spindle(10, 10, (c) => {
+    register('teres', sd, ON_ARM, () => new Spindle(10, 10, (c) => {
       const Ol = V.add(c.sc.infAngle, [sd * 0.012, 0.02, 0]), I = c.arm(0.085, 0.012, -0.012), Il = c.L(I);
       const mid = K.pushOut(L3(Ol, Il, 0.5), 0.024), ax = K.section(mid[1]);
       const ref = K.toWorld(c.fr, [0, mid[1], ax.zc]);
@@ -1336,34 +1182,35 @@
         }
       };
     }, [t0, t1]);
-    register('deltA', sd, deltSheet(0, 0.36, 9));
-    register('deltM', sd, deltSheet(0.36, 0.62, 8));
-    register('deltP', sd, deltSheet(0.62, 1, 9));
-    register('biceps', sd, new Spindle(12, 12, (c) => ({
+    register('deltA', sd, DELT, () => deltSheet(0, 0.375, 9));
+    register('deltM', sd, DELT, () => deltSheet(0.36, 0.635, 8));
+    register('deltP', sd, DELT, () => deltSheet(0.62, 1, 9));
+    register('biceps', sd, LIMB, () => new Spindle(12, 12, (c) => ({
       ctrl: [c.arm(0.02, 0.026, 0), c.arm(0.10, 0.036, 0), c.arm(0.21, 0.038, 0), c.fa(0.055, 0, 0.004)],
       rw: (v) => 0.034 * AR * belly(v) * (1 + 0.2 * c.flex), rt: (v) => 0.017 * AR * belly(v) * (1 + 0.55 * c.flex), refA: c.S, refB: c.E
     })));
-    register('triceps', sd, new Spindle(12, 12, (c) => ({
+    register('triceps', sd, LIMB, () => new Spindle(12, 12, (c) => ({
       ctrl: [c.arm(0.045, -0.026, -0.006), c.arm(0.13, -0.037, 0), c.arm(0.24, -0.034, 0), c.arm(0.318, -0.022, 0)],
       rw: (v) => 0.038 * AR * belly(v), rt: (v) => 0.018 * AR * belly(v), refA: c.S, refB: c.E
     })));
-    register('brach', sd, new Spindle(10, 10, (c) => ({
+    register('brach', sd, LIMB, () => new Spindle(10, 10, (c) => ({
       ctrl: [c.arm(0.16, 0.012, 0.03), c.arm(0.255, 0.022, 0.03), c.fa(0.045, 0, 0.008)],
       rw: (v) => 0.019 * AR * belly(v), rt: (v) => 0.017 * AR * belly(v) * (1 + 0.3 * c.flex), refA: c.S, refB: c.E
     })));
-    register('brad', sd, new Spindle(10, 10, (c) => ({
+    register('brad', sd, LIMB, () => new Spindle(10, 10, (c) => ({
       ctrl: [c.arm(0.225, 0.004, 0.032), c.fa(0.06, 0.012, 0.012, 0.03), c.fa(0.15, 0.026, 0.008), c.fa(0.235, 0.02, 0)],
       rw: (v) => 0.018 * belly(v), rt: (v) => 0.016 * belly(v), refA: c.E, refB: c.wrist
     })));
-    register('forearm', sd, new Spindle(10, 10, (c) => ({
+    register('forearm', sd, LIMB, () => new Spindle(10, 10, (c) => ({
       ctrl: [c.arm(0.31, 0, -0.032), c.fa(0.07, -0.01, 0.022, -0.02), c.fa(0.15, -0.006, 0.022), c.fa(0.235, 0, 0.012)],
       rw: (v) => 0.022 * belly(v), rt: (v) => 0.018 * belly(v), refA: c.E, refB: c.wrist
     })));
   }
   buildMuscles(-1); buildMuscles(1);
-  [-1, 1].forEach((sd) => LEG_MUSCLES.forEach((def) => register(def.key, sd, new Overlay(def, sd))));
+  [-1, 1].forEach((sd) => TRUNK_MUSCLES.concat(LEG_MUSCLES).forEach((def) => register(def.key, sd, null, () => new Overlay(def, sd))));
 
   /* ---------- applying a pose ---------- */
+  const HUD_DEFAULT = [['Hombro', 'shoulder'], ['Codo', 'elbow'], ['Torso', 'lean']];
   /* Arm muscle sizes were authored for a 32 cm arm with a 4.3 cm radius: they are scaled to the model. */
   const AL = BODY.upperArm / 0.32, AR = AB.meta.armR[0] / 0.043, FL = (BODY.forearm - 0.068) / 0.26;
   function sideCtx(p, sd) {
@@ -1371,7 +1218,7 @@
     const u = V.norm(V.sub(r.E, r.S)), v = V.norm(V.sub(r.W, r.E));
     const f = V.norm(V.sub(v, V.mul(u, V.dot(v, u))));
     const lat = V.mul(V.cross(f, u), sd);
-    const xin = r.hx || [-sd, 0, 0];   // which way the thumb points: inward on a bar, forward when the arms just hang
+    const xin = r.hx ? V.norm(V.sub(r.hx, V.mul(v, V.dot(r.hx, v)))) : [-sd, 0, 0];   // which way the thumb points: inward on a bar; forward, square to the forearm, when the arms just hang
     const thumb = V.norm(V.sub(xin, V.mul(v, V.dot(xin, v))));
     const hy = V.norm(V.sub(v, V.mul(xin, V.dot(v, xin)))), hz = V.mul(V.cross(xin, hy), -sd);
     const palm = V.norm(V.sub(hz, V.mul(v, V.dot(hz, v))));   // where the palm faces, perpendicular to the forearm
@@ -1387,165 +1234,420 @@
     };
   }
 
-  const m4 = new THREE.Matrix4();
-  function applyPose(p) {
-    const fr = p.fr;
-    m4.makeBasis(v3(fr.R), v3(fr.U), v3(fr.F)); m4.setPosition(fr.o[0], fr.o[1], fr.o[2]);
-    machines[exKey].update(p, p.s * prep.travel);   // the stack rises as far as the bar travels
-    const ctx = {};
-    [-1, 1].forEach((sd) => {
-      const c = ctx[sd] = sideCtx(p, sd), a = arms[sd];
-      a.hand.matrix.makeBasis(v3(c.hx), v3(c.hy), v3(c.hz)); a.hand.matrix.setPosition(c.W[0], c.W[1], c.W[2]);
-      a.hand.matrixWorldNeedsUpdate = true;
-    });
-    poseBody(ctx, m4);
-    if (p.legs) poseLegsLive(p.legs, p.toesFlat);
-    /* Only the muscles of this exercise are rebuilt; the rest are hidden. */
-    for (let i = 0; i < allObjs.length; i++) { const o = allObjs[i]; if (inUse(o.key)) o.update(ctx[o.side]); }
-    renderer.shadowMap.needsUpdate = true;
-  }
   const TENDON_OF = { _quadTendon: 'rectFem', _achilles: 'gasMed' };   // tendons shown along with a muscle
-  const inUse = (key) => !!EX.muscles[TENDON_OF[key] || key];
+  const LAYER = { erector: -3, rhomb: -2, infra: -1, soleus: -1, semimem: -1, adductor: -2, _quadTendon: 1, _achilles: 1 };   // deep ones are drawn first, so that borders blend with what is under them
+  const usedBy = (ex) => Object.keys(RECIPE).filter((k) => ex.muscles[TENDON_OF[k] || k]).sort((a, b) => (LAYER[a] || 0) - (LAYER[b] || 0));
+
+  /* Solves the pose at s for an exercise and its machine: the matrices go to JM and then to the sample. Returns the frames the muscles need. */
+  const m4 = new THREE.Matrix4(), NB = bones.length;
+  function solvePose(ex, prep, machine, s, S) {
+    const p = K.pose(s, prep), fr = p.fr, ctx = { '-1': sideCtx(p, -1), 1: sideCtx(p, 1) };
+    m4.makeBasis(v3(fr.R), v3(fr.U), v3(fr.F)); m4.setPosition(fr.o[0], fr.o[1], fr.o[2]);
+    poseBody(ctx, m4);
+    if (p.legs) poseLegsLive(p.legs, p.toesFlat); else if (ex.kin.legs) poseLegs(ex.kin.legs);
+    [['gripL', 1], ['gripR', -1]].forEach(([n, sd]) => { const c = ctx[sd]; JM[SI[n]].makeBasis(v3(c.hx), v3(c.hy), v3(c.hz)).setPosition(c.W[0], c.W[1], c.W[2]); });
+    for (let i = 0; i < NB; i++) S.mats.set(JM[i].elements, i * 16);
+    machine.update(p, s * prep.travel); machine.read(S.mats, NB);   // the stack rises as far as the bar travels
+    (ex.hud || HUD_DEFAULT).forEach((h, i) => { S.hud[i] = p.angles[h[1]]; });
+    return ctx;
+  }
+
+  /* ---------- rigs: an exercise ready to be drawn ---------- */
+  /* Poses solved per exercise. Between two of them a point is off by a few tenths of a millimetre (tools/check-engine.js), except where the
+     solved pose itself jumps: there (pulldown, row, Romanian deadlift) the jump is spread over one interval instead of happening at once. */
+  const POSES = 40;
+  const PROBES = [['hand', 'wrist'], ['foreA', 'elbow'], ['thigh', 'knee'], ['shin', 'ankle'], ['foot', 'toe'], ['clav', 'gh']].map(([b, j]) => [SI[b + 'L']].concat(MJ[j + 'L'])).concat([[0, 0, 0.8, 0.1], [0, 0, 0, 0], [SI.gripL, 0, 0, 0]]);
+  const rigs = new Map(), RIGS_KEPT = 3;   // a rig takes up to 7 MB once every pose is solved
+  let rig = null;
+  function rigOf(key) {
+    let r = rigs.get(key);
+    if (r) { rigs.delete(key); rigs.set(key, r); return r; }   // most recent last
+    const ex = D.exercises[key], prep = K.prepare(ex.kin), machine = machineOf(key), keys = usedBy(ex), items = []; let n = 0, nSkin = 0;
+    if (keys.length > MAX_MUS) console.error('Too many muscles in ' + key + ': raise MAX_MUS');
+    [false, true].forEach((onSkin) => keys.forEach((k, slot) => [-1, 1].forEach((sd) => objsOf(k)[sd].forEach((o) => {
+      if (!!o.onSkin !== onSkin) return;
+      items.push({ obj: o, slot, v0: n, n: o.n, idx: o.idx, pose: (ctx, S, pos, nr) => o.pose(ctx[sd], S, pos, nr) }); n += o.n; if (onSkin) nSkin += o.idx.length;
+    }))));
+    const fib = new Float32Array(n * 4), mid = new Float32Array(n * 2), idx = [];
+    const S0 = { mats: new Float32Array((NB + machine.count) * 16), hud: new Float32Array(3) }, c0 = solvePose(ex, prep, machine, 0.5, S0);   // one pose to measure the borders on
+    items.forEach((it) => { it.obj.fib(FIB[it.obj.key].F, fib.subarray(it.v0 * 4, (it.v0 + it.n) * 4)); 
+      if (!it.obj.rim) { const P = new Float32Array(it.n * 3), nr = new Float32Array(it.n * 3); it.obj.rim = rimOf(it.obj, P, nr, it.pose(c0, S0, P, nr).slice(3)); }
+      for (let i = 0; i < it.n; i++) { mid[(it.v0 + i) * 2] = it.slot; mid[(it.v0 + i) * 2 + 1] = it.obj.rim[i]; }
+      for (let i = 0; i < it.idx.length; i++) idx.push(it.v0 + it.idx[i]); });
+    const geo = new THREE.BufferGeometry(); geo.setIndex(idx);
+    geo.setAttribute('fib', new THREE.BufferAttribute(fib, 4)); geo.setAttribute('mid', new THREE.BufferAttribute(mid, 2));
+    if (idx.length > nSkin) geo.addGroup(0, idx.length - nSkin, 0); if (nSkin) geo.addGroup(idx.length - nSkin, nSkin, 1);
+    const mesh = new THREE.Mesh(geo, muscleMats); mesh.frustumCulled = false; mesh.visible = false; mesh.renderOrder = -2;   // after the skin, before other see-through things
+    mesh.receiveShadow = true;   // they cast none: they hug the body, which already does
+    scene.add(mesh);
+    const probes = PROBES.concat(machine.probes(NB));   // points that tell how fast things move
+    const joints = (s, out) => {
+      const p = K.pose(s, prep), q = p.sides[1], L = p.legs && p.legs[1]; let n = 0;
+      for (const v of [p.fr.o, q.G, q.E, q.W, p.head].concat(L ? [L.H, L.K, L.A] : [], Object.values(q.sc))) { out[n++] = v[0]; out[n++] = v[1]; out[n++] = v[2]; }
+    };
+    const track = new E.PoseTrack(THREE, { knots: E.knots(POSES, joints), mats: NB + machine.count, verts: n, items, hud: 3, probes, begin: (s, S) => solvePose(ex, prep, machine, s, S) });
+    r = { key, keys, items, mesh, track, machine, probes }; rigs.set(key, r);
+    if (rigs.size > RIGS_KEPT) { const old = rigs.values().next().value; rigs.delete(old.key); scene.remove(old.mesh); old.track.dispose(old.mesh.geometry); }
+    return r;
+  }
+
+  /* Once the first picture is up, the machines and muscles of the other exercises are made in the browser's idle moments, one piece at a
+     time, so that switching for the first time does not stall. */
+  function warmUp() {
+    const todo = []; let i = 0;
+    Object.keys(D.exercises).forEach((k) => { todo.push(() => machineOf(k)); usedBy(D.exercises[k]).forEach((m) => todo.push(() => objsOf(m))); });
+    const next = window.requestIdleCallback ? (f) => requestIdleCallback(f) : (f) => setTimeout(() => f(null), 80);
+    next(function step(left) { do todo[i++](); while (i < todo.length && left && left.timeRemaining() > 5); if (i < todo.length) next(step); });
+  }
+
+  /* Puts the exercise on stage at s. Nothing here allocates memory, except for the modules that ask for the 'pose' event. */
+  function applyPose(s) {
+    const t = rig.track, g = rig.mesh.geometry; rig.s = s; t.seek(s); MUS.uMix.value = t.f;
+    if (g.attributes.position !== t.a.pos) { g.setAttribute('position', t.a.pos); g.setAttribute('normal', t.a.nrm); }
+    if (g.attributes.posB !== t.b.pos) { g.setAttribute('posB', t.b.pos); g.setAttribute('nrmB', t.b.nrm); }
+    for (let i = 0; i < NB; i++) { t.mat(i, bones[i].matrix.elements); bones[i].matrixWorldNeedsUpdate = true; }
+    LIVE.uTorso.value.copy(bones[0].matrix); LIVE.uTorsoInv.value.copy(bones[0].matrix).invert();
+    rig.machine.pose(t, NB);
+    for (let i = 0; i < rig.items.length; i++) t.anchor(i, rig.items[i].obj.anchor, rig.items[i].obj.normal);
+    renderer.shadowMap.needsUpdate = true;
+    if (rig.machine.live || HOOKS.pose.length) {
+      const p = K.pose(s, prep);
+      if (rig.machine.live) rig.machine.update(p, s * prep.travel);
+      if (HOOKS.pose.length) run('pose', p, { '-1': sideCtx(p, -1), 1: sideCtx(p, 1) });
+    }
+  }
 
   /* ---------- colours ---------- */
-  const tmpC = new THREE.Color();
   function paint() {
-    for (let i = 0; i < allObjs.length; i++) {
-      const o = allObjs[i], x = EX.muscles[o.key], mat = o.mesh.material;
-      if (TENDON_OF[o.key]) { o.mesh.visible = inUse(o.key); mat.color.copy(TENDON); mat.emissive.setRGB(0, 0, 0); continue; }
-      if (!x) { o.mesh.visible = false; continue; }
-      const tc = TIER[x.tier];
-      if (tc) mat.color.copy(NEUTRAL).lerp(tc, 0.3 + 0.7 * live[o.key]); else mat.color.copy(NEUTRAL);
-      const sel = o.key === state.selected, hov = o.key === state.hover;
-      tmpC.copy(tc || NEUTRAL).multiplyScalar(sel ? 0.34 : hov ? 0.18 : 0);
-      mat.emissive.copy(tmpC);
-      const deepM = D.muscles[o.key].deep;
-      o.mesh.visible = !(state.deep && (o.key === 'trapL' || o.key === 'trapM' || o.key === 'trapU'));
-      if (deepM) o.mesh.visible = true;
+    const keys = rig.keys, U = MUS.uMus.value;
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i], L = LOOK[k], x = EX.muscles[k];
+      L.length = 1; L.swell = L.phase = L.cue = L.focus = 0; L.alpha = 1; L.visible = true;
+      if (TENDON_OF[k]) { L.color.copy(TENDON); L.emissive.setRGB(0, 0, 0); continue; }
+      effortColor(x.tier, live[k], L.color);
+      L.emissive.copy(L.color).multiplyScalar(k === state.hover ? 0.13 : k === state.selected ? 0.05 : 0);
+      if (state.deep && (k === 'trapL' || k === 'trapM' || k === 'trapU')) { L.visible = false; L.alpha = 0; }
+    }
+    run('paint', live);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i], L = LOOK[k], c = FIB[k], o = i * MUS_V4 * 4;
+      U[o] = L.color.r; U[o + 1] = L.color.g; U[o + 2] = L.color.b; U[o + 3] = L.alpha;
+      U[o + 4] = L.emissive.r; U[o + 5] = L.emissive.g; U[o + 6] = L.emissive.b; U[o + 7] = c.inscr || 0;
+      U[o + 8] = c.tend[0] / L.length; U[o + 9] = c.tend[1] / L.length; U[o + 10] = 1 - (1 - c.tend[2]) / L.length; U[o + 11] = 1 - (1 - c.tend[3]) / L.length;   // the tendon keeps its length: the belly takes up the change
+      U[o + 12] = live[TENDON_OF[k] || k]; U[o + 13] = L.focus; U[o + 14] = L.fx[0]; U[o + 15] = L.fx[1];
+      U[o + 16] = L.length; U[o + 17] = L.phase; U[o + 18] = L.cue; U[o + 19] = L.swell;
     }
   }
 
   /* ---------- camera ---------- */
-  let W = 1, H = 1;
+  let W = 1, H = 1, pxPerM = 500;   // pxPerM: pixels per metre at the figure
+  /* yaw, pitch and zoom follow yawTo, pitchTo and zoomTo. Coming closer (zoom < 1) also moves the aim from the figure to FOCUS, the
+     selected muscle, taken over the whole repetition so that the camera does not sway with it. */
+  const FOCUS = new THREE.Vector3().copy(TARGET), focusTo = new THREE.Vector3(), ZOOM = [0.32, 1.35];
+  let zoomSeen = state.zoomTo = state.zoom, refit = 1;   // refit: after a change of size, starts from the scale before it and goes to 1
+  const clampZoom = (z) => Math.max(ZOOM[0], Math.min(ZOOM[1], z));
+  const cameraMoving = () => Math.abs(state.yawTo - state.yaw) > 0.001 || Math.abs(state.pitchTo - state.pitch) > 0.001 || Math.abs(state.zoomTo - state.zoom) > 0.001 || refit !== 1;
+  const approach = (dt, rate) => (CALM ? 1 : 1 - Math.exp(-dt * rate));   // share of the way covered in dt seconds
+  function moveCamera(dt) {
+    if (state.zoom !== zoomSeen) state.zoomTo = state.zoom;   // someone set it directly
+    const e = approach(dt, drag && drag.moved ? 26 : 7);
+    state.yaw += (state.yawTo - state.yaw) * e; state.pitch += (state.pitchTo - state.pitch) * e; state.zoom += (state.zoomTo - state.zoom) * approach(dt, 9);
+    if (Math.abs(state.yawTo - state.yaw) < 0.001) state.yaw = state.yawTo;
+    if (Math.abs(state.pitchTo - state.pitch) < 0.001) state.pitch = state.pitchTo;
+    if (Math.abs(state.zoomTo - state.zoom) < 0.001) state.zoom = state.zoomTo;
+    refit += (1 - refit) * approach(dt, 7); if (Math.abs(refit - 1) < 0.002) refit = 1;
+    zoomSeen = state.zoom;
+    aimAt(state.selected, focusTo);
+    if (state.zoom >= 1 || focusTo.distanceToSquared(FOCUS) < 1e-6) FOCUS.copy(focusTo); else FOCUS.lerp(focusTo, approach(dt, 6));
+  }
   function setCamera(yaw, pitch, aspect, zoom) {
     const th = Math.tan((camera.fov * Math.PI / 180) / 2);
     /* On portrait screens a long exercise (the row) is framed on the body, not the whole machine. */
-    const vw = (aspect < 0.8 && VIEW.narrow) || VIEW;
+    const vw = ((aspect < 0.8 || W < 560) && VIEW.narrow) || VIEW;
     TARGET.set(vw.target[0], vw.target[1], vw.target[2]);
-    const dist = Math.max(vw.fitH / th, vw.fitW / (th * aspect)) * zoom;
+    if (zoom < 1) TARGET.lerp(FOCUS, V.smooth((1 - zoom) / 0.45));
+    const dist = Math.max(vw.fitH / th, vw.fitW / (th * aspect)) * zoom * refit;
+    pxPerM = H * renderer.getPixelRatio() / (2 * dist * th);
     camera.aspect = aspect; camera.updateProjectionMatrix();
     camera.position.set(TARGET.x + dist * Math.sin(yaw) * Math.cos(pitch), TARGET.y + dist * Math.sin(pitch), TARGET.z + dist * Math.cos(yaw) * Math.cos(pitch));
     camera.lookAt(TARGET); camera.updateMatrixWorld(true);
-    /* The machine column sits in front of the figure: it fades when viewed from the front. */
-    const op = VIEW.noFade ? 1 : 1 - 0.9 * V.smooth((Math.cos(yaw) - 0.1) / 0.5);
-    for (let i = 0; i < fadeMats.length; i++) { fadeMats[i].opacity = op; fadeMats[i].depthWrite = op > 0.6; }
-    ghosts.forEach(([m, hide]) => { m.opacity = 1 - hide(yaw); m.depthWrite = m.opacity > 0.6; });
+    /* The weight tower fades when the camera looks through it. VIEW.tower: the yaw it stands at, seen from the figure (0 in front, π behind). */
+    const op = VIEW.noFade ? 1 : 1 - 0.9 * V.smooth((Math.cos(yaw - (VIEW.tower || 0)) - 0.1) / 0.5);
+    for (let i = 0; i < fadeMats.length; i++) fade(fadeMats[i], op);
+    for (let i = 0; i < ghosts.length; i++) fade(ghosts[i][0], 1 - ghosts[i][1](yaw));
   }
+  function fade(m, op) {
+    m.opacity = op; m.depthWrite = op > 0.6;
+    if (m.skinning && !m.userData.soft) m.transparent = op < 1;   // drawn with the solid things when it is solid: the GPU skips what it hides
+  }
+  const frameBox = canvas.parentNode;   // on a phone it leaves room for the caption under it
   function resize() {
-    const r = stage.getBoundingClientRect();
+    const r = frameBox.getBoundingClientRect();
     W = Math.max(50, Math.round(r.width)); H = Math.max(50, Math.round(r.height));
     renderer.setSize(W, H, false);
     leaders.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
   }
 
   /* ---------- labels ---------- */
+  /* Where a label goes is decided for the whole repetition, not for the current pose: side of the picture, order and height come from the
+     muscle's mean position over VIA solved poses. So while the figure moves the labels stay still and only the end of the leader follows
+     the muscle. The plan is made again when the camera, the size or the selection change, and the labels glide to their new places. */
   const labelLayer = $('#labels'), leaders = $('#leaders');
-  const SVGNS = 'http://www.w3.org/2000/svg';
-  const labels = {};
+  const SVGNS = 'http://www.w3.org/2000/svg', VIA = 5;
+  const labels = {}; let labelList = [], labelsMoving = false, planned = false, viaReady = false, lastGlide = 0;
   function buildLabels() {
     labelLayer.textContent = ''; leaders.textContent = '';
     Object.keys(labels).forEach((k) => { delete labels[k]; });
-    Object.keys(EX.muscles).forEach(addLabel);
+    Object.keys(EX.muscles).forEach(addLabel); labelList = Object.keys(labels).map((k) => labels[k]);
+    planned = viaReady = false; flesh = null;
   }
   function addLabel(k) {
     if (EX.muscles[k].tier < 1) return;
-    const b = el('button', 'lab t' + EX.muscles[k].tier, D.muscles[k].short); b.type = 'button';
+    const b = el('button', 'lab t' + EX.muscles[k].tier); b.type = 'button'; b.tabIndex = -1;   // the list of muscles is the way in with the keyboard
+    const whole = D.muscles[k].name.split(' · ')[0], text = el('span', null, D.muscles[k].short); b.appendChild(text);
     b.addEventListener('click', () => select(k));
+    b.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') { state.hover = k; kick(); } });
+    b.addEventListener('pointerleave', () => { if (state.hover === k) { state.hover = null; kick(); } });
     labelLayer.appendChild(b);
-    const ln = document.createElementNS(SVGNS, 'line'); const dot = document.createElementNS(SVGNS, 'circle'); dot.setAttribute('r', '2.6');
+    const ln = document.createElementNS(SVGNS, 'line'); const dot = document.createElementNS(SVGNS, 'circle'); dot.setAttribute('r', '2.2');
     leaders.appendChild(ln); leaders.appendChild(dot);
-    labels[k] = { b, ln, dot, w: 0 };
+    const at = (sd) => rig.items.findIndex((it) => it.obj === M[k][sd][0]);
+    b.hidden = true; ln.style.display = dot.style.display = 'none';
+    labels[k] = { k, b, text, ln, dot, whole, w: 0, show: false, on: false, x: EX.muscles[k], info: D.muscles[k], item: { '-1': at(-1), 1: at(1) },
+      sd: 0, col: 0, want: false, away: 0, turned: false,  rank: 0, mx: 0, my: 0, px: new Float32Array(VIA), py: new Float32Array(VIA), ty: 0, ly: NaN, lx: NaN, nx: NaN, ny: NaN, nl: NaN };
   }
-  const pv = new THREE.Vector3();
-  function facing(obj) {
-    const a = obj.anchor, n = obj.normal;
-    const vx = camera.position.x - a[0], vy = camera.position.y - a[1], vz = camera.position.z - a[2];
-    return (n[0] * vx + n[1] * vy + n[2] * vz) / Math.sqrt(vx * vx + vy * vy + vz * vz);
+  document.fonts && document.fonts.ready && document.fonts.ready.then(() => { labelList.forEach((lb) => { lb.w = 0; lb.nx = NaN; }); planned = false; stale = true; kick(); });
+
+  /* The poses the plan looks at: VIA of them once they are solved, until then the current one. Writes the anchor of item i at pose j. */
+  const pv = new THREE.Vector3(), nv = new THREE.Vector3(), mean = new THREE.Vector3();
+  const viaSample = (j) => rig.track.samples[Math.round(j * rig.track.N / (VIA - 1))];
+  function anchorAt(i, j) {
+    const S = viaReady && viaSample(j);
+    if (S) { const A = S.anchors, o = i * 6; pv.set(A[o], A[o + 1], A[o + 2]); nv.set(A[o + 3], A[o + 4], A[o + 5]); }
+    else { const a = rig.items[i].obj; pv.fromArray(a.anchor); nv.fromArray(a.normal); }
   }
-  function layoutLabels() {
-    const narrow = W < 560, on = state.labels && !state.contact;
-    const cols = { L: [], R: [] };
-    Object.keys(labels).forEach((k) => {
-      const lb = labels[k], x = EX.muscles[k], info = D.muscles[k];
-      let show = on && (!narrow || x.tier >= 2 || k === state.selected);
-      if (info.deep && !state.deep) show = false;
-      if ((k === 'trapL' || k === 'trapM') && state.deep) show = false;
-      if (show) {
-        /* Label the side facing the camera; if both are visible, the preferred one. */
-        const sd = x.labelSide || info.labelSide, pref = M[k][sd][0], other = M[k][-sd][0];
-        const fp = facing(pref), fo = facing(other);
-        const obj = (fp >= 0.3 || fp >= fo) ? pref : other, a = obj.anchor;
-        if (Math.max(fp, fo) < 0.22) show = false;
-        else {
-          pv.set(a[0], a[1], a[2]).project(camera);
-          lb.sx = (pv.x * 0.5 + 0.5) * W; lb.sy = (-pv.y * 0.5 + 0.5) * H;
-          cols[lb.sx < W / 2 ? 'L' : 'R'].push(lb);
-        }
-      }
-      lb.show = show;
-      lb.b.hidden = !show; lb.ln.style.display = lb.dot.style.display = show ? '' : 'none';
-      lb.b.classList.toggle('on', k === state.selected);
-    });
-    const gap = narrow ? 21 : 24, top = 64, pad = narrow ? 8 : 14;
-    ['L', 'R'].forEach((side) => {
-      const arr = cols[side].sort((a, b) => a.sy - b.sy);
-      let y = top;
-      const total = arr.length * gap, maxStart = Math.max(top, H - 56 - total);
-      arr.forEach((lb, i) => {
-        y = Math.max(y, Math.min(lb.sy - 10, maxStart + i * gap));
-        lb.ly = y; y += gap;
-        if (!lb.w) lb.w = lb.b.offsetWidth || 90;
-        const lx = side === 'L' ? pad : W - pad - lb.w;
-        const sig = side + Math.round(lx) + ',' + Math.round(lb.ly) + ',' + Math.round(lb.sx) + ',' + Math.round(lb.sy);
-        if (sig === lb.sig) return;
-        lb.sig = sig;
-        lb.b.style.transform = 'translate(' + lx + 'px,' + lb.ly + 'px)';
-        const ex = side === 'L' ? lx + lb.w + 3 : lx - 3;
-        lb.ln.setAttribute('x1', ex); lb.ln.setAttribute('y1', lb.ly + 10);
-        lb.ln.setAttribute('x2', lb.sx); lb.ln.setAttribute('y2', lb.sy);
-        lb.dot.setAttribute('cx', lb.sx); lb.dot.setAttribute('cy', lb.sy);
+  function facing(i) {   // how much the muscle looks at the camera, on average: 1 straight, 0 edge on
+    let sum = 0;
+    for (let j = 0; j < VIA; j++) { anchorAt(i, j); mean.copy(camera.position).sub(pv).normalize(); sum += nv.dot(mean); }
+    return sum / VIA;
+  }
+  /* The body as rounded bars (a, b, radius), a little thinner than the real one, in each of the poses the plan looks at. A muscle behind them
+     for much of the movement gets no label on that side: its dot would seem to name whatever is in front. */
+  let flesh = null; const NEAR = 0.05;   // what lies this close to the muscle is its own limb
+  function bars() {
+    const out = [];
+    for (let j = 0; j < VIA; j++) {
+      const p = K.pose(0.5 - 0.5 * Math.cos(Math.PI * j / (VIA - 1)), prep), at = (v) => K.toWorld(p.fr, v), L = [[at([0.07, 0, 0]), at([0.08, 0.42, 0]), 0.085], [at([-0.07, 0, 0]), at([-0.08, 0.42, 0]), 0.085], [p.head, p.head, 0.08]];
+      [1, -1].forEach((sd) => {
+        const r = p.sides[sd], g = p.legs && p.legs[sd]; L.push([r.S, r.E, 0.035], [r.E, r.W, 0.028]);
+        if (g) L.push([g.H, g.K, 0.06], [g.K, g.A, 0.04]);
       });
-    });
+      out.push(L);
+    }
+    return out;
+  }
+  function behind(i) {
+    if (!flesh) flesh = bars();
+    const c = camera.position; let n = 0;
+    for (let j = 0; j < VIA; j++) {
+      anchorAt(i, j); const dx = pv.x - c.x, dy = pv.y - c.y, dz = pv.z - c.z, l = Math.sqrt(dx * dx + dy * dy + dz * dz), far = 1 - NEAR / l, L = flesh[j], aa = l * l;
+      for (let q = 0; q < L.length; q++) {   // closest points of the line of sight and the bar
+        const a = L[q][0], b = L[q][1], r = L[q][2], ex = b[0] - a[0], ey = b[1] - a[1], ez = b[2] - a[2], wx = c.x - a[0], wy = c.y - a[1], wz = c.z - a[2];
+        const ee = ex * ex + ey * ey + ez * ez, de = dx * ex + dy * ey + dz * ez, dw = dx * wx + dy * wy + dz * wz, ew = ex * wx + ey * wy + ez * wz, den = aa * ee - de * de;
+        let v = ee ? Math.max(0, Math.min(1, den > 1e-9 ? (aa * ew - de * dw) / den : 0)) : 0, u = Math.max(0, Math.min(far, (de * v - dw) / aa));
+        if (ee) v = Math.max(0, Math.min(1, (ew + de * u) / ee));
+        const x = wx + dx * u - ex * v, y = wy + dy * u - ey * v, z = wz + dz * u - ez * v;
+        if (u > 0 && u < far && x * x + y * y + z * z < r * r) { n++; break; }
+      }
+    }
+    return n > 1;
+  }
+  function aimAt(k, out) {   // middle of a muscle over the repetition, on the side its label points to
+    const lb = labels[k]; if (!lb) { out.copy(TARGET); return; }   // muscles that hardly work have no label: the figure stays the aim
+    const i = lb.item[lb.sd || D.muscles[k].labelSide];
+    out.set(0, 0, 0); for (let j = 0; j < VIA; j++) { anchorAt(i, j); out.add(pv); }
+    out.multiplyScalar(1 / VIA); out.x *= 0.8;
+  }
+  /* Turns the figure just enough to show a muscle that is out of sight. */
+  function reveal(k) {
+    const lb = labels[k]; if (!lb || !rig || lb.x.see) return;   // activation.js takes the camera to `see`
+    const fp = facing(lb.item[1]), fm = facing(lb.item[-1]); if (Math.max(fp, fm) > 0.3) return;
+    let best = null, bd = 9;
+    for (const sd of [1, -1]) {
+      mean.set(0, 0, 0); for (let j = 0; j < VIA; j++) { anchorAt(lb.item[sd], j); mean.add(nv); }
+      const d0 = Math.atan2(mean.x, mean.z) - state.yaw, d = Math.atan2(Math.sin(d0), Math.cos(d0)); if (Math.abs(d) < bd) { bd = Math.abs(d); best = d; }
+    }
+    state.yawTo = state.yaw + best - Math.sign(best) * Math.min(bd, 0.55); markView('');
+  }
+
+  const cols = { '-1': [], 1: [] }, byRank = (a, b) => b.rank - a.rank, byHeight = (a, b) => a.my - b.my;
+  const cap = { top: 52, bottom: 40, gap: 24, pad: 12, most: 99 };
+  function planLabels() {
+    const small = W < 560, on = state.labels && !state.contact;
+    cap.gap = small ? 22 : 24; cap.pad = small ? 8 : 12; cap.top = small ? 40 : 52; cap.bottom = small ? 12 : 44;
+    cap.most = small ? 3 : Math.floor((H - cap.top - cap.bottom) / cap.gap);
+    cols[-1].length = cols[1].length = 0;
+    for (let i = 0; i < labelList.length; i++) {
+      const lb = labelList[i], k = lb.k; let want = on && (!lb.x.quiet || k === state.selected) && !(lb.info.deep && !state.deep) && !((k === 'trapL' || k === 'trapM') && state.deep);
+      if (want) {
+        /* the side of the body facing the camera; when both are visible, the preferred one; the current one unless the other is clearly better */
+        const pref = lb.x.labelSide || lb.info.labelSide, seen = (sd) => (behind(lb.item[sd]) ? -1 : facing(lb.item[sd]) + (lb.sd === sd ? 0.12 : 0)), fp = seen(pref), fo = seen(-pref);
+        lb.sd = fp >= 0.36 || fp >= fo ? pref : -pref; lb.spare = Math.min(fp, fo) > 0.4;   // spare: the other side would do as well
+        if (Math.max(fp, fo) < (lb.x.edge || (lb.want ? 0.26 : 0.24))) { want = false; lb.sd = 0; }
+      }
+      if (want) {
+        locate(lb);
+        if (lb.mx < 0 || lb.mx > W || lb.my < 16 || lb.my > H - 8) want = false;
+      }
+      if (want) {
+        lb.rank = (k === state.selected ? 100 : 0) + lb.x.tier * 10 - i * 0.1;
+        if (small && lb.x.tier < 2 && k !== state.selected) want = false;
+      }
+      lb.want = want; lb.turned = false;
+    }
+    for (let i = 0; i < labelList.length; i++) {
+      const lb = labelList[i]; if (!lb.want) continue;
+      if (small) for (let j = 0; j < labelList.length; j++) { const o = labelList[j]; if (o !== lb && o.want && o.whole === lb.whole && o.rank > lb.rank) { lb.want = false; break; } }   // one label per muscle, not per part
+      if (lb.want) cols[lb.newCol].push(lb);
+    }
+    /* A limb that sweeps past the others makes leaders cross whatever the order. Such a label goes to the other side of the body, or
+       waits: it comes back when the view changes, and the muscle can still be touched. */
+    for (let tries = 0; tries < 10; tries++) {
+      order(cols[-1], -1); order(cols[1], 1);
+      const bad = tangled(cols[-1], -1) || tangled(cols[1], 1); if (!bad) break;
+      const from = cols[bad.newCol]; from.splice(from.indexOf(bad), 1);
+      if (bad.spare && !bad.turned) { bad.turned = true; bad.sd = -bad.sd; locate(bad); cols[bad.newCol].push(bad); } else { bad.want = false; bad.away = 1; }
+    }
+    settle(small);
+  }
+  /* Where the muscle is on the screen, in each pose and on average, and which column that belongs to: the half of the picture it is in and,
+     near the middle, the half of the body. */
+  function locate(lb) {
+    let twin = 0; for (let j = 0; j < VIA; j++) { anchorAt(lb.item[-lb.sd], j); twin += (pv.project(camera).x * 0.5 + 0.5) * W / VIA; }
+    lb.mx = lb.my = 0;
+    for (let j = 0; j < VIA; j++) { anchorAt(lb.item[lb.sd], j); pv.project(camera); lb.mx += lb.px[j] = (pv.x * 0.5 + 0.5) * W; lb.my += lb.py[j] = (-pv.y * 0.5 + 0.5) * H; }
+    lb.mx /= VIA; lb.my /= VIA; lb.newCol = lb.mx - W / 2 + (lb.mx - twin) / 2 + lb.col * W * 0.03 < 0 ? -1 : 1;
+  }
+  const columnX = (c) => (c < 0 ? cap.pad + 90 : W - cap.pad - 90);
+  function tangled(arr, c) {   // the least important label whose leader crosses others too often
+    let worst = null; const x = columnX(c);
+    for (let i = 0; i < arr.length; i++) {
+      let n = 0; const a = arr[i]; if (a.k === state.selected) continue;
+      for (let j = 0; j < arr.length; j++) if (j !== i) n += crossings(x, a.ty, arr[j].ty, a, arr[j]);
+      if (n > (a.away ? 0 : 1) && (!worst || n > worst.knots || (n === worst.knots && a.rank < worst.rank))) { a.knots = n; worst = a; }
+    }
+    return worst;
+  }
+  function order(arr, c) {
+    arr.sort(byRank);
+    while (arr.length > cap.most) arr.pop().want = false;
+    arr.sort(byHeight); spread(arr);
+    /* swap neighbours while that undoes more crossings than it makes */
+    for (let pass = 0; pass < arr.length; pass++) {
+      let better = false;
+      for (let i = 0; i + 1 < arr.length; i++) {
+        const a = arr[i], b = arr[i + 1], x = columnX(c);
+        if (crossings(x, a.ty, b.ty, a, b) > crossings(x, b.ty, a.ty, a, b)) { arr[i] = b; arr[i + 1] = a; const y = a.ty; a.ty = b.ty; b.ty = y; better = true; }
+      }
+      if (!better) break; spread(arr);
+    }
+  }
+  function settle(small) {   // puts the plan on the page
+    for (let i = 0; i < labelList.length; i++) {
+      const lb = labelList[i], k = lb.k, sel = k === state.selected; if (lb.want) lb.away = 0;
+      const whole = small && !!lb.info.name.includes(' · ');
+      if (lb.want !== lb.show) { lb.show = lb.want; lb.b.hidden = !lb.show; lb.ln.style.display = lb.dot.style.display = lb.show ? '' : 'none'; lb.ly = NaN; }
+      if (lb.want && lb.newCol !== lb.col) { lb.col = lb.newCol; lb.ly = NaN; if (!CALM && planned && lb.b.animate) { lb.b.animate(FADE, 220); lb.ln.animate(FADE, 220); } }
+      if (sel !== lb.on) { lb.on = sel; lb.b.classList.toggle('on', sel); lb.ln.classList.toggle('on', sel); lb.dot.classList.toggle('on', sel); }
+      if (whole !== !!lb.asWhole) { lb.asWhole = whole; lb.text.textContent = whole ? lb.whole : lb.info.short; lb.w = 0; }
+    }
+    planned = true;
+  }
+  const FADE = [{ opacity: 0 }, { opacity: 1 }];
+  /* Heights as close as possible to the muscles, keeping the order and the gap: labels that push each other form a block that sits at
+     the mean of what its members want. */
+  const blockAt = new Float32Array(32), blockN = new Int16Array(32);
+  function spread(arr) {
+    const g = cap.gap; let n = 0;
+    for (let i = 0; i < arr.length; i++) {
+      blockAt[n] = arr[i].my - 10; blockN[n] = 1; n++;   // blockAt: height of the first label of the block
+      while (n > 1 && blockAt[n - 2] + blockN[n - 2] * g > blockAt[n - 1]) {
+        const a = blockN[n - 2], b = blockN[n - 1]; blockAt[n - 2] = (blockAt[n - 2] * a + (blockAt[n - 1] - a * g) * b) / (a + b); blockN[n - 2] = a + b; n--;
+      }
+    }
+    for (let b = 0, i = 0; b < n; b++) for (let j = 0; j < blockN[b]; j++, i++) arr[i].ty = blockAt[b] + j * g;
+    let y = cap.top; for (let i = 0; i < arr.length; i++) { arr[i].ty = Math.max(y, arr[i].ty); y = arr[i].ty + g; }
+    y = H - cap.bottom - 20; for (let i = arr.length - 1; i >= 0; i--) { arr[i].ty = Math.round(Math.min(y, arr[i].ty)); y = arr[i].ty - g; }
+  }
+  const side3 = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) > 0;
+  function crossings(x, ya, yb, a, b) {
+    let n = 0; ya += 10; yb += 10;
+    for (let j = 0; j < VIA; j++) {
+      const ax = a.px[j], ay = a.py[j], bx = b.px[j], by = b.py[j];
+      if (side3(x, ya, ax, ay, x, yb) !== side3(x, ya, ax, ay, bx, by) && side3(x, yb, bx, by, x, ya) !== side3(x, yb, bx, by, ax, ay)) n++;
+    }
+    return n;
+  }
+  /* Runs with every picture: no allocation, and the page is touched only where something changed. */
+  const planKey = []; let planOld = false;
+  const planSee = (i, v) => { if (planKey[i] !== v) { planKey[i] = v; planOld = true; } };
+  function layoutLabels() {
+    planOld = !planned;
+    planSee(0, state.yaw); planSee(1, state.pitch); planSee(2, state.zoom); planSee(3, W); planSee(4, H); planSee(5, state.selected); planSee(6, state.deep); planSee(7, state.labels); planSee(8, state.contact);
+    planSee(10, refit); planSee(9, state.zoom < 1 ? FOCUS.x + 3 * FOCUS.y + 7 * FOCUS.z : 0);
+    if (!viaReady) { let all = true; for (let j = 0; j < VIA; j++) if (!viaSample(j)) all = false; if (all) { viaReady = true; planOld = true; } }
+    if (planOld) planLabels();
+    const now = performance.now(), e = CALM ? 1 : 1 - Math.exp(-Math.min(100, now - lastGlide) / 90); lastGlide = now; labelsMoving = false;
+    for (let i = 0; i < labelList.length; i++) {
+      const lb = labelList[i]; if (!lb.show) continue;
+      if (lb.ly !== lb.ly || Math.abs(lb.ty - lb.ly) < 0.4) lb.ly = lb.ty; else { lb.ly += (lb.ty - lb.ly) * e; labelsMoving = true; }
+      const a = rig.items[lb.item[lb.sd]].obj.anchor; pv.set(a[0], a[1], a[2]).project(camera);
+      if (!lb.w) lb.w = lb.b.offsetWidth || 90;
+      const nx = Math.round((pv.x * 0.5 + 0.5) * W * 2) / 2, ny = Math.round((-pv.y * 0.5 + 0.5) * H * 2) / 2, nl = Math.round(lb.ly * 2) / 2, lx = lb.col < 0 ? cap.pad : W - cap.pad - lb.w;
+      const slid = lx !== lb.lx || nl !== lb.nl; if (!slid && nx === lb.nx && ny === lb.ny) continue;
+      if (slid) { lb.b.style.transform = 'translate(' + lx + 'px,' + nl + 'px)'; lb.ln.setAttribute('x1', lb.col < 0 ? lx + lb.w : lx); lb.ln.setAttribute('y1', nl + 10); }
+      lb.lx = lx; lb.nl = nl;
+      if (nx !== lb.nx) { lb.nx = nx; lb.ln.setAttribute('x2', nx); lb.dot.setAttribute('cx', nx); }
+      if (ny !== lb.ny) { lb.ny = ny; lb.ln.setAttribute('y2', ny); lb.dot.setAttribute('cy', ny); }
+    }
   }
 
   /* ---------- interaction ---------- */
+  /* One finger or the mouse turns the figure, and it keeps turning a little when let go; two fingers or the wheel come closer; a double tap
+     goes to the muscle and back. On a touch screen a vertical swipe scrolls the page (touch-action: pan-y in the style sheet). */
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  /* What can be touched: not what lies under another layer, nor what is on the far side of the body (the ray does not see the skin). */
+  const pickable = (it) => {
+    const k = it.obj.key, a = it.obj.anchor, n = it.obj.normal, c = camera.position;
+    return LOOK[k].visible && !!EX.muscles[k] && (state.deep || !D.muscles[k].deep) && (c.x - a[0]) * n[0] + (c.y - a[1]) * n[1] + (c.z - a[2]) * n[2] > -0.35 * Math.hypot(c.x - a[0], c.y - a[1], c.z - a[2]);
+  };
   function pick(ev) {
     const r = canvas.getBoundingClientRect();
     ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
-    const hits = ray.intersectObjects(allObjs.filter((o) => o.mesh.visible && EX.muscles[o.key]).map((o) => o.mesh), false);
-    return hits.length ? hits[0].object.userData.key : null;
+    const i = rig.track.pick(ray.ray.origin, ray.ray.direction, pickable);
+    return i < 0 ? null : rig.items[i].obj.key;
   }
-  let drag = null, lastHover = 0; const pointers = new Map(); let pinch0 = 0, zoom0 = 1;
+  let drag = null, lastHover = 0, pinch0 = 0, zoom0 = 1, tapT = 0, tapX = 0, tapY = 0; const pointers = new Map();
+  const clampPitch = (p) => Math.max(-0.5, Math.min(1.1, p));
+  const grab = (x, y, moved) => { drag = { x, y, px: x, py: y, t: performance.now(), vx: 0, vy: 0, yaw: state.yaw, pitch: state.pitch, moved }; };
+  const spread2 = () => { const p = [...pointers.values()]; return Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]); };
   canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button) return;
     canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, [e.clientX, e.clientY]);
-    if (pointers.size === 1) drag = { x: e.clientX, y: e.clientY, yaw: state.yawTo, pitch: state.pitchTo, moved: false };
-    else if (pointers.size === 2) { const p = [...pointers.values()]; pinch0 = Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]); zoom0 = state.zoom; drag = null; }
+    if (pointers.size === 1) { grab(e.clientX, e.clientY, false); state.yawTo = state.yaw; state.pitchTo = state.pitch; }
+    else if (pointers.size === 2) { pinch0 = spread2(); zoom0 = state.zoom; drag = null; }
   });
   canvas.addEventListener('pointermove', (e) => {
     if (pointers.has(e.pointerId)) pointers.set(e.pointerId, [e.clientX, e.clientY]);
-    if (pointers.size === 2 && pinch0) {
-      const p = [...pointers.values()], d = Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]);
-      state.zoom = Math.max(0.3, Math.min(1.5, zoom0 * pinch0 / d)); return;
-    }
+    if (pointers.size === 2 && pinch0) { state.zoomTo = state.zoom = clampZoom(zoom0 * pinch0 / Math.max(20, spread2())); return; }
     if (drag) {
-      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (Math.abs(dx) + Math.abs(dy) > 5) drag.moved = true;
+      if (!drag.moved && Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 6 && (e.pointerType === 'mouse' || Math.abs(e.clientX - drag.x) >= Math.abs(e.clientY - drag.y))) { drag.moved = true; drag.x = e.clientX; drag.y = e.clientY; markView(''); tell('orbit'); }
       if (drag.moved) {
-        state.yawTo = state.yaw = drag.yaw - dx * 0.008;
-        state.pitchTo = state.pitch = Math.max(-0.5, Math.min(1.1, drag.pitch + dy * 0.006));
-        document.querySelectorAll('[data-view]').forEach((x) => x.setAttribute('aria-pressed', 'false'));
+        const now = performance.now(), dt = Math.max(4, now - drag.t), f = Math.min(1, dt / 50);
+        drag.vx += ((e.clientX - drag.px) / dt - drag.vx) * f; drag.vy += ((e.clientY - drag.py) / dt - drag.vy) * f; drag.px = e.clientX; drag.py = e.clientY; drag.t = now;
+        const k = 0.008 * Math.min(1, 0.35 + 0.65 * state.zoom);   // finer when close
+        state.yawTo = drag.yaw - (e.clientX - drag.x) * k; state.pitchTo = clampPitch(drag.pitch + (e.clientY - drag.y) * k * 0.75);
       }
     } else if (e.pointerType === 'mouse') {
       const now = performance.now();
@@ -1553,65 +1655,99 @@
     }
   });
   const endPointer = (e) => {
-    pointers.delete(e.pointerId); if (pointers.size < 2) pinch0 = 0;
-    if (drag && !drag.moved && e.type === 'pointerup') { const k = pick(e); if (k) select(k); }
+    if (!pointers.delete(e.pointerId)) return;
+    if (pointers.size < 2) pinch0 = 0;
+    if (pointers.size === 1) { const p = pointers.values().next().value; grab(p[0], p[1], true); return; }   // one finger of the pinch stays: it goes on turning
+    if (drag && e.type === 'pointerup') {
+      const now = performance.now();
+      if (!drag.moved) {
+        const k = pick(e), twice = now - tapT < 320 && Math.hypot(e.clientX - tapX, e.clientY - tapY) < 28;
+        tapT = twice ? 0 : now; tapX = e.clientX; tapY = e.clientY;
+        if (!twice) { if (k) select(k); else run('select', null); }   // the same muscle again, or a tap on nothing, ends the focus
+        if (twice) state.zoomTo = state.zoomTo < 0.8 ? 1 : 0.5;
+      } else if (!CALM && now - drag.t < 60) {   // thrown: aims ahead, and the easing of the camera slows it down
+        state.yawTo -= Math.max(-0.9, Math.min(0.9, drag.vx * 1000 * 0.008 / 7)); state.pitchTo = clampPitch(state.pitchTo + drag.vy * 1000 * 0.006 / 7);
+      }
+    }
     drag = null;
   };
   canvas.addEventListener('pointerup', endPointer); canvas.addEventListener('pointercancel', endPointer);
   canvas.addEventListener('pointerleave', () => { state.hover = null; });
   canvas.addEventListener('wheel', (e) => {
-    e.preventDefault(); state.zoom = Math.max(0.3, Math.min(1.5, state.zoom * Math.exp(e.deltaY * 0.0012)));
+    const root = document.documentElement; if (!e.ctrlKey && root.scrollHeight > root.clientHeight + 4) return;   // the wheel belongs to the page when the page scrolls
+    e.preventDefault(); state.zoomTo = clampZoom(state.zoomTo * Math.exp(e.deltaY * (e.ctrlKey ? 0.008 : 0.0012)));
   }, { passive: false });
+  document.addEventListener('atlas:select', (e) => { if (e.detail.from !== 'figure') reveal(e.detail.key); });
 
   /* ---------- loop ---------- */
-  const HUD_DEFAULT = [['Hombro', 'shoulder'], ['Codo', 'elbow'], ['Torso', 'lean']];
-  const hudPhase = $('#hud-phase'), hudSub = $('#hud-sub'), hudSh = $('#hud-sh'), hudEl = $('#hud-el'), hudLean = $('#hud-lean');
-  let lastPhase = '', lastT = performance.now(), lastDraw = 0, poseSig = '', viewSig = '', awake = false, onScreen = true, drawn = 0;
-  const setText = (e, t) => { if (e.textContent !== t) e.textContent = t; };
-  /* Drawing is the expensive part, so it happens only when the picture changes: at most 30 times a second while the
-     exercise plays, up to 60 while the camera moves, and never while paused and still, scrolled away or in a hidden tab. */
-  const PLAY_MS = 1000 / 30, CAM_MS = 1000 / 60;
-  function kick() { if (!awake && onScreen) { awake = true; lastT = performance.now(); requestAnimationFrame(frameTick); } }
+  const hudPhase = $('#hud-phase'), hudSub = $('#hud-sub'), hudVals = [$('#hud-sh'), $('#hud-el'), $('#hud-lean')], hudShown = [NaN, NaN, NaN];
+  let lastPhase = '', lastT = 0, lastTick = 0, lastDraw = 0, drawnS = -1, awake = false, onScreen = true, drawn = 0, sized = false, stale = true, glow = false, jsMs = 0;
+  /* Drawing is the expensive part, so it happens only when the picture changes, and never while paused and still, scrolled away or in a
+     hidden tab. While the exercise plays: up to 60 pictures a second where it moves fast enough for the eye to tell (more than STEP pixels
+     since the last picture), 30 where it is slower, none where it holds still. Pacer goes down to 30 when the device does not keep up.
+     Texts, bars, the scrubber and changes of colour never need more than 30. */
+  const F60 = 1000 / 60, F30 = 1000 / 30, STEP = 3, pacer = new E.Pacer(); let lastRead = 0;
+  /* What the picture depends on besides s. Compared one by one, so that no text is built per frame. */
+  const seen = [], seenSig = []; let changed = false;
+  const see = (i, v) => { if (seen[i] !== v) { seen[i] = v; changed = true; } };
+  function viewChanged() {
+    changed = stale; stale = false;
+    see(0, state.yaw); see(1, state.pitch); see(2, state.zoom); see(3, state.selected); see(4, state.hover); see(5, state.labels); see(6, state.deep); see(7, W); see(8, H); see(9, FOCUS.x); see(10, FOCUS.y); see(11, FOCUS.z); see(12, refit);
+    return changed;
+  }
+  function modulesChanged() { let c = false; for (let i = 0; i < HOOKS.sig.length; i++) { const v = HOOKS.sig[i](); if (v !== seenSig[i]) { seenSig[i] = v; c = true; } } return c; }
+  function kick() { if (!awake && onScreen) { awake = true; lastT = performance.now(); lastTick = 0; requestAnimationFrame(frameTick); } }
   function frameTick(now) {
     if (!onScreen) { awake = false; return; }
-    const camMoving = !!drag || pinch0 > 0 || Math.abs(state.yawTo - state.yaw) > 0.001 || Math.abs(state.pitchTo - state.pitch) > 0.001;
-    if (now - lastDraw < (camMoving ? CAM_MS : PLAY_MS) - 3) { requestAnimationFrame(frameTick); return; }
-    lastDraw = now;
+    const camMoving = !!drag || pinch0 > 0 || cameraMoving();
+    if (now - lastTick < (camMoving || pacer.fast ? F60 : F30) - 3) { requestAnimationFrame(frameTick); return; }
+    const t0 = performance.now();
+    if (lastTick) pacer.note(now, now - lastTick, jsMs);
+    lastTick = now;
     const dt = Math.max(0, Math.min(0.1, (now - lastT) / 1000)); lastT = now;
-    if (state.playing) { state.t = (state.t + dt * state.speed / T_TOTAL) % 1; scrub.value = Math.round(state.t * 1000); }
-    if (W !== Math.round(stage.clientWidth) || H !== Math.round(stage.clientHeight)) resize();
+    if (state.playing) state.t = (state.t + dt * state.speed / T_TOTAL) % 1;
+    if (!sized) { sized = !!window.ResizeObserver; if (W !== Math.round(frameBox.clientWidth) || H !== Math.round(frameBox.clientHeight)) resize(); }
 
     if (state.contact) { renderContact(); awake = false; return; }
 
-    const tl = K.timeline(state.t, TEMPO), k = state.playing ? 1 - Math.exp(-dt / 0.12) : 1;
-    let glow = '';
-    Object.keys(EX.muscles).forEach((key) => {
-      live[key] += (intensity(EX.muscles[key].profile, tl) - live[key]) * k;
-      const f = live[key].toFixed(2); glow += f;
-      if (rows[key] && rows[key].shown !== f) { rows[key].shown = f; rows[key].fill.style.transform = 'scaleX(' + f + ')'; }
-    });
+    const tl = K.timeline(state.t, TEMPO), s = tl.s, beat = now - lastDraw >= F30 - 3, k = state.playing ? 1 - Math.exp(-dt / 0.12) : 1;
+    for (let i = 0; i < exKeys.length; i++) {
+      const key = exKeys[i], was = Math.round(live[key] * 100); live[key] += (intensity(EX.muscles[key].profile, tl) - live[key]) * k;
+      if (Math.round(live[key] * 100) !== was) glow = true;
+    }
     if (tl.phase !== lastPhase) { lastPhase = tl.phase; hudPhase.textContent = EX.phases[tl.phase][0]; hudSub.textContent = EX.phases[tl.phase][1]; stage.dataset.phase = tl.phase; }
 
-    const ease = Math.min(1, dt * 7);
-    state.yaw += (state.yawTo - state.yaw) * ease; state.pitch += (state.pitchTo - state.pitch) * ease;
-    if (Math.abs(state.yawTo - state.yaw) < 0.001) state.yaw = state.yawTo;
-    if (Math.abs(state.pitchTo - state.pitch) < 0.001) state.pitch = state.pitchTo;
+    run('frame', dt, tl);
+    moveCamera(dt);
 
-    const ps = exKey + tl.s.toFixed(4), vs = [glow, state.yaw, state.pitch, state.zoom, state.selected, state.hover, state.labels, state.deep, W, H].join();
-    if (ps !== poseSig || vs !== viewSig) {
-      if (ps !== poseSig) {
-        const p = K.pose(tl.s, prep), hud = EX.hud || HUD_DEFAULT;
-        applyPose(p);
-        [hudSh, hudEl, hudLean].forEach((e, i) => setText(e, Math.round(p.angles[hud[i][1]]) + '°'));
-      }
-      poseSig = ps; viewSig = vs; drawn++;
+    /* the pose has moved: draw at once if paused (scrubbing) or if it shows, otherwise with the next beat */
+    const off = Math.abs(s - drawnS), moved = off > 5e-5 || (off > 0 && (s === 0 || s === 1));
+    let go = viewChanged() || (moved && (beat || !state.playing || rig.track.travel(drawnS, s) * pxPerM > STEP));
+    if (now - lastRead >= F30 - 3) { lastRead = now; updateReadouts(); }   // its own clock: a beat never comes while the figure moves fast
+    if (beat) { if (glow) go = true; if (modulesChanged()) go = true; }
+    if (go) {
+      if (s !== drawnS) { applyPose(s); drawnS = s; }
+      lastDraw = now; glow = false; drawn++;
       paint();
       renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H);
       setCamera(state.yaw, state.pitch, W / H, state.zoom);
       renderer.render(scene, camera);
-      layoutLabels();
-    } else if (!state.playing && !camMoving) { awake = false; return; }   // nothing left to draw: sleep until something happens
+      layoutLabels(); run('draw', tl);
+      if (drawn === 1) warmUp();
+    }
+    const t1 = performance.now(); jsMs = t1 - t0;
+    if (labelsMoving) { glow = true; }
+    if (state.playing || camMoving) rig.track.work(s, Math.max(t0 + 5, t1 + 1.5));   // spare time: solve the poses that come next
+    else if (!go && beat && !glow) { awake = false; return; }   // nothing left to draw: sleep until something happens
     requestAnimationFrame(frameTick);
+  }
+  /* Numbers on the page. Written only when they change. */
+  function updateReadouts() {
+    const at = Math.round(state.t * 1000); if (state.playing && scrub.shown !== at) { scrub.shown = at; scrub.value = at; }
+    for (let i = 0; i < exKeys.length; i++) {
+      const r = rows[exKeys[i]], v = Math.round(live[exKeys[i]] * 100); if (r && r.shown !== v) { r.shown = v; r.fill.style.transform = 'scaleX(' + v / 100 + ')'; }
+    }
+    if (rig.track.a) for (let i = 0; i < 3; i++) { const v = Math.round(rig.track.hud(i)); if (v !== hudShown[i]) { hudShown[i] = v; hudVals[i].textContent = v + '°'; } }
   }
 
   /* Contact sheet (#contact): 4 moments × 2 views, to review the movement at a glance. */
@@ -1621,44 +1757,54 @@
     const cw = W / 4, ch = H / 2;
     for (let r = 0; r < 2; r++) for (let c = 0; c < 4; c++) {
       const tl = { phase: 'con', u: S[c], s: S[c] };
-      Object.keys(live).forEach((key) => { live[key] = EX.muscles[key] ? intensity(EX.muscles[key].profile, tl) : 0; });
-      applyPose(K.pose(S[c], prep)); paint();
+      exKeys.forEach((key) => { live[key] = intensity(EX.muscles[key].profile, tl); });
+      applyPose(S[c]); drawnS = -1; paint();
       renderer.setViewport(c * cw, (1 - r) * ch, cw, ch); renderer.setScissor(c * cw, (1 - r) * ch, cw, ch);
       setCamera(Y[r], 0.06, cw / ch, 1);
       renderer.render(scene, camera);
     }
   }
 
-  /* The face receives no shadows: with overhead light the nose and brows smudge it. */
   scene.traverse((o) => { if (o.isMesh) { o.castShadow = !o.userData.noCast; o.receiveShadow = !o.userData.noSelfShadow; } });
-  floor.castShadow = false;
-  allObjs.forEach((o) => { o.mesh.castShadow = false; });   // they hug the body, which already casts the shadow
+  const night = matchMedia('(prefers-color-scheme: dark)'); if (night.addEventListener) night.addEventListener('change', dressStage);
+  new MutationObserver(dressStage).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class'] });
 
+  let exKeys = [];   // muscles of the exercise on stage
   stageExercise = function () {
-    Object.keys(machines).forEach((k) => { machines[k].group.visible = k === exKey; });
-    if (EX.kin.legs) poseLegs(EX.kin.legs);
-    applyView(EX.view); buildLabels(); lastPhase = ''; poseSig = ''; scrub.value = Math.round(state.t * 1000);
+    if (rig) rig.mesh.visible = rig.machine.group.visible = false;
+    rig = rigOf(exKey); rig.mesh.visible = rig.machine.group.visible = true; exKeys = Object.keys(EX.muscles);
+    applyView(EX.view); buildLabels(); lastPhase = ''; drawnS = -1; stale = true; scrub.value = Math.round(state.t * 1000);
     const hud = EX.hud || HUD_DEFAULT; ['#hud-l1', '#hud-l2', '#hud-l3'].forEach((q, i) => { $(q).textContent = hud[i][0]; });
     if (EX.view.yaw != null) { state.yaw = state.yawTo = EX.view.yaw; state.pitch = state.pitchTo = EX.view.pitch || 0.12; }
     canvas.setAttribute('aria-label', EX.aria);
+    run('stage', EX);
   };
-  stageExercise();
-  window.addEventListener('hashchange', () => {
-    const h = location.hash.slice(1), k = h.replace(/^contact-?/, '');
-    state.contact = /^contact/.test(h);
-    if (D.exercises[k]) setExercise(k);
-  });
+  GYM.dress(stage); stageExercise();
+  window.addEventListener('hashchange', () => { state.contact = /^#contact/.test(location.hash); });
   resize();
   ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'click', 'input', 'keydown'].forEach((ev) => document.addEventListener(ev, kick, { passive: true }));
   ['hashchange', 'resize', 'focus'].forEach((ev) => window.addEventListener(ev, kick));
   document.addEventListener('visibilitychange', kick);
   canvas.addEventListener('pointerleave', kick);
   if (window.IntersectionObserver) new IntersectionObserver((en) => { onScreen = en[en.length - 1].isIntersecting; kick(); }).observe(stage);
-  if (window.ResizeObserver) new ResizeObserver(kick).observe(stage);
+  if (window.ResizeObserver) new ResizeObserver(() => { sized = false; kick(); }).observe(frameBox);
+  /* After the browser takes the GPU away and gives it back, three.js uploads everything again except the environment, which was drawn there. */
+  canvas.addEventListener('webglcontextrestored', () => { buildEnvironment(); drawnS = -1; stale = true; kick(); });
   kick();
-  window.__atlas = { state, K, select, setExercise, kick, drawn: () => drawn, objs: allObjs, bench: (n) => {
+  window.ATLAS = {
+    K, D, V, THREE, state, scene, camera, renderer, stage, canvas, live, select, setExercise, kick, el, $,
+    muscles: M, look: LOOK, bones, bodyMesh, hands, machines, joints: MJ, boneIndex: SI, sideCtx, tendonOf: TENDON_OF, breath: LIVE.uBreath.value, pacer,
+    get EX() { return EX; }, get key() { return exKey; }, get prep() { return prep; }, get size() { return [W, H]; }, get rig() { return rig; },
+    redraw: () => { drawnS = -1; stale = true; kick(); },
+    on: (name, fn) => { HOOKS[name].push(fn); if (name === 'stage') fn(EX); drawnS = -1; stale = true; kick(); }
+  };
+  Object.assign(UI, { turnTo, zoomTo: (z) => { state.zoomTo = clampZoom(z); kick(); }, resizeNow: () => {
+    const was = pxPerM; resize(); setCamera(state.yaw, state.pitch, W / H, state.zoom); if (!CALM) refit *= pxPerM / was;
+    stale = true; lastTick = 0; kick();
+  } });
+  window.__atlas = { state, K, renderer, scene, camera, select, setExercise, kick, drawn: () => drawn, objs: allObjs, bones, applyPose, exact: solvePose, bench: (n) => {
     const t0 = performance.now();
-    for (let i = 0; i < n; i++) { applyPose(K.pose(i / n, prep)); paint(); renderer.render(scene, camera); layoutLabels(); }
-    return (performance.now() - t0) / n;
+    for (let i = 0; i < n; i++) { applyPose(i / n); paint(); renderer.render(scene, camera); layoutLabels(); }
+    drawnS = -1; return (performance.now() - t0) / n;
   } };
 })();

@@ -25,7 +25,7 @@ function common(key, ex, prep) {
   const e0 = K.pose(0, prep).angles.elbow;
   for (let i = 0; i <= 12; i++) {
     const s = i * prep.s0 / 8;
-    if (K.depression(s, prep.s0) <= 0.7 && Math.abs(K.pose(s, prep).angles.elbow - e0) > 6) bad('elbow bends before the scapula at ' + s.toFixed(3));
+    if ((ex.kin.type === 'row' ? K.retraction(s, prep.s0) <= 0.4 : K.depression(s, prep.s0) <= 0.7) && Math.abs(K.pose(s, prep).angles.elbow - e0) > 6) bad('elbow bends before the scapula at ' + s.toFixed(3));
   }
 }
 
@@ -122,7 +122,11 @@ function hinge(ex, prep) {
     if (p.angles.elbow > 15) bad('arms bend at ' + i / 20);
     if (Math.abs(p.sides[1].S[2] - p.bar[2]) > 0.2) bad('shoulders too far from over the bar at ' + i / 20);
   }
-  const a = K.pose(0, prep), b = K.pose(1, prep);
+  /* order: the hips have done more of their way than the knees until the middle, and the bar stays near a vertical line over the foot */
+  const a = K.pose(0, prep), b = K.pose(1, prep), part = (s, g) => (g(K.pose(s, prep)) - g(a)) / (g(b) - g(a)); let z0 = 9, z1 = -9;
+  for (const s of [0.1, 0.2, 0.3, 0.4]) if (part(s, (p) => p.angles.hip) <= part(s, (p) => p.angles.knee)) bad('knees ahead of the hips at ' + s);
+  for (let i = 0; i <= 20; i++) { const z = K.pose(i / 20, prep).bar[2]; z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+  if (z1 - z0 > 0.085 || z0 < 0.03) bad('bar path wanders ' + (z1 - z0).toFixed(3) + ' m');
   console.log('  hip ' + a.angles.hip.toFixed(0) + '° → ' + b.angles.hip.toFixed(0) + '°, knee ' + a.angles.knee.toFixed(0) + '° → ' + b.angles.knee.toFixed(0) + '°, hips back ' + (a.fr.o[2] - b.fr.o[2]).toFixed(2) + ' m, bar ' + a.bar[1].toFixed(2) + ' → ' + b.bar[1].toFixed(2) + ' m, shoulder ahead of bar ' + (b.sides[1].S[2] - b.bar[2]).toFixed(2) + ' m');
   if (b.angles.hip < 80 || b.angles.hip > 105) bad('hip flexion at the bottom out of range');
   if (b.angles.knee > 35) bad('knees bend too much for a hinge');
@@ -135,8 +139,8 @@ function ankle(ex, prep) {
     const p = K.pose(i / 20, prep), L = p.legs[1], f = v.rad(v.lerp(k.pitchStart, k.pitchEnd, i / 20));
     if (Math.abs(v.len(v.sub(L.K, L.H)) - BODY.thigh) > 1e-4 || Math.abs(v.len(v.sub(L.A, L.K)) - BODY.shin) > 1e-4) bad('leg length at ' + i / 20);
     /* go back from the ankle to the pivot: it must not move */
-    const y = L.A[1] - BODY.ankleH * Math.cos(f) + off * Math.sin(f), z = L.A[2] - BODY.ankleH * Math.sin(f) - off * Math.cos(f);
-    if (Math.abs(y - k.stepY) > 1e-6 || Math.abs(z) > 1e-6) bad('foot slips at ' + i / 20);
+    const y = L.A[1] - BODY.ankleH * Math.cos(f) + off * Math.sin(f), z = Math.sign(L.A[2]) * Math.hypot(L.A[2], L.A[0] - k.footHalf) - BODY.ankleH * Math.sin(f) - off * Math.cos(f);   // the heel may turn in
+    if (Math.abs(y - k.stepY) > 1e-6 || Math.abs(z) > 1e-6 || Math.abs(L.A[0] - k.footHalf) > 0.015) bad('foot slips at ' + i / 20);
     if (p.angles.knee > 12) bad('knees bend at ' + i / 20);
   }
   const a = K.pose(0, prep), b = K.pose(1, prep);
@@ -144,10 +148,60 @@ function ankle(ex, prep) {
   if (k.pivot === 'ball' ? b.angles.ankle < 20 || a.angles.ankle > -15 : b.angles.ankle > -8) bad('ankle range too small');
 }
 
+/* The solved pose must change little by little with s: a landmark that leaps shows as a twitch. The pulldown's poses are locked, leaps included. */
+function smoothPoses(key, prep) {
+  if (key === 'jalon-abierto') return;
+  const N = 1500, at = (i) => {
+    const p = K.pose(0.5 - 0.5 * Math.cos(Math.PI * i / N), prep), r = p.sides[1], L = p.legs && p.legs[1];
+    return Object.assign({ hips: p.fr.o, shoulder: r.S, elbow: r.E, bar: p.bar, head: p.head }, r.sc, L ? { hip: L.H, knee: L.K, ankle: L.A, foot: L.foot } : {});
+  };
+  let a = at(0), b = at(1), worst = [0, '', 0];
+  for (let i = 2; i <= N; i++) { const c = at(i); for (const k in c) { const d = v.len(v.add(v.sub(c[k], v.mul(b[k], 2)), a[k])) * 1000; if (d > worst[0]) worst = [d, k, i / N]; } a = b; b = c; }
+  for (let i = 0; i <= 10; i++) { const c = K.pose(i / 10, prep).sides[1].sc; for (const k of ['spineRoot', 'infAngle']) if (K.torsoRadius(c[k]) > 1.12) bad(k + ' stands off the back at ' + i / 10); }
+  if (worst[0] > 0.3) bad(worst[1] + ' leaps ' + worst[0].toFixed(1) + ' mm at u ' + worst[2].toFixed(3));
+}
+
+/* The loop in time: s stays in 0..1, each stroke only goes one way, the phases mean what they say, and position, speed and acceleration
+   are continuous all round, the seam included. */
+function timing(key, ex, prep) {
+  const T = ex.tempo, total = T.con + T.hold + T.ecc + T.stretch, N = 4000, dt = total / N, tl = [];
+  if (T.move && !K.MOVES[T.move]) bad('unknown tempo.move ' + T.move);
+  const M = K.MOVES[T.move] || K.MOVES.base;
+  ['con', 'ecc'].forEach((k) => { if (Math.abs(M[k].reduce((a, q) => a + q[2], 0) - 1) > 1e-9) bad(k + ' does not cover the whole travel'); });
+  for (let i = 0; i <= N; i++) tl.push(K.timeline(i / N, T));
+  const start = {}, peak = { con: 0, ecc: 0 }, rest = { hold: 0, stretch: 0 }; let jv = 0, ja = 0, aMax = 0, vv = 0;
+  for (let i = 0; i < N; i++) {
+    const a = tl[i], b = tl[i + 1], c = tl[(i + 2) % N], z = tl[(i + N - 1) % N];
+    if (!(a.phase in start)) start[a.phase] = i;
+    if (a.s < 0 || a.s > 1) bad('s out of range at ' + i / N);
+    if (a.phase in peak) peak[a.phase] = Math.max(peak[a.phase], Math.abs(a.v));
+    if (a.phase in rest && a.v === 0 && a.s === (a.phase === 'hold' ? 1 : 0)) rest[a.phase] += dt;
+    if (i > N * 0.02 && a.phase === 'con' && a.v < -1e-9 || a.phase === 'ecc' && a.v > 1e-9) bad('goes the wrong way at ' + (i / N).toFixed(3));
+    vv = Math.max(vv, Math.abs((b.s - z.s) / (2 * dt) - a.v));
+    const acc = (b.v - a.v) / dt; aMax = Math.max(aMax, Math.abs(acc)); jv = Math.max(jv, Math.abs(b.v - a.v)); ja = Math.max(ja, Math.abs((c.v - 2 * b.v + a.v) / dt));
+  }
+  if (vv > 0.01) bad('v is not the speed of s (' + vv.toFixed(3) + ')');
+  if (jv > 0.03) bad('speed jumps by ' + jv.toFixed(3));
+  if (ja > 0.25) bad('acceleration jumps by ' + ja.toFixed(2));
+  let t = 0; for (const k of ['con', 'hold', 'ecc', 'stretch']) { if (Math.abs(start[k] / N * total - t) > 2 * dt) bad('phase ' + k + ' starts at the wrong time'); t += T[k]; }
+  const atEnd = tl[start.hold].s, atTurn = tl[start.stretch].s;
+  if (atEnd < 0.965) bad('the first stroke is not nearly done when the pause starts (' + atEnd.toFixed(3) + ')');
+  if (atTurn > 0.035) bad('the way back is not nearly done when its phase ends (' + atTurn.toFixed(3) + ')');
+  if (rest.hold < 0.08 || rest.stretch < 0.1) bad('no pause left between strokes');
+  const dip = sticking(ex);
+  console.log('  timing: peak ' + (peak.con * prep.travel).toFixed(2) + ' / ' + (peak.ecc * prep.travel).toFixed(2) + ' m/s, slowest part of the effort at s ' + dip[0].toFixed(2) + ' (' + Math.round(dip[1] * 100) + '% of its peak), largest acceleration ' + (aMax * prep.travel).toFixed(1) + ' m/s²');
+}
+/* Slowest moment of the working stroke after its first peak and before the last stretch of it. */
+function sticking(ex) {
+  const T = ex.tempo, total = T.con + T.hold + T.ecc + T.stretch, up = ex.effortFlip, a = up ? T.con + T.hold : 0, d = up ? T.ecc : T.con; let top = 0, best = [NaN, 1], low = 9;
+  for (let i = 0; i <= 200; i++) { const q = K.timeline((a + d * i / 200) / total, T), sp = Math.abs(q.v); if (i < 90 && sp > top) { top = sp; low = 9; } if (i <= 160 && i > 60 && sp < low) { low = sp; best = [q.s, sp / top]; } }
+  return best;
+}
+
 Object.keys(D.exercises).forEach((key) => {
   const ex = D.exercises[key], prep = K.prepare(ex.kin), before = fails;
   console.log(key + ': travel ' + prep.travel.toFixed(3) + ' m');
-  common(key, ex, prep);
+  common(key, ex, prep); smoothPoses(key, prep); timing(key, ex, prep);
   (ex.kin.type === 'row' ? row : ex.kin.type === 'squat' ? squat : ex.kin.type === 'knee' ? knee : ex.kin.type === 'hinge' ? hinge : ex.kin.type === 'ankle' ? ankle : pulldown)(ex, prep);
   console.log(fails === before ? '  OK' : '  ' + (fails - before) + ' FAILS');
 });

@@ -16,7 +16,7 @@ doc = ('<!doctype html>\n<html lang="es">\n<head>\n<meta charset="utf-8">\n'
 out = os.path.join(root, 'docs')
 shutil.rmtree(out, ignore_errors=True); os.makedirs(os.path.join(out, 'atlas'))
 open(os.path.join(out, 'index.html'), 'w', encoding='utf-8').write(doc)
-for f in ('kin.js', 'data.js', 'app.js', 'body.js'):
+for f in re.findall(r'<script src="atlas/([\w-]+\.js)"', src):   # whatever the page loads
     shutil.copy(os.path.join(root, 'atlas', f), os.path.join(out, 'atlas', f))
 open(os.path.join(out, '.nojekyll'), 'w').close()   # GitHub Pages serves the files as they are
 print('docs/ ready:', sorted(os.listdir(out)), sorted(os.listdir(os.path.join(out, 'atlas'))))

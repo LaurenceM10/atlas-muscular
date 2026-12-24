@@ -1060,7 +1060,7 @@
       latU: { tier: 1, profile: 'shoulderDown:0.4', quiet: true, does: 'Evita que el cable se lleve los brazos hacia atrás.', note: '' },
       latM: { tier: 1, profile: 'shoulderDown:0.4', does: 'Evita que el cable se lleve los brazos hacia atrás.', note: '' },
       latL: { tier: 1, profile: 'shoulderDown:0.4', quiet: true, does: 'Evita que el cable se lleve los brazos hacia atrás.', note: '' },
-      abs: { tier: 1, profile: 'abs:0.4', does: 'Evita que el cable te arquee la espalda hacia atrás.', note: '' },
+      abs: { tier: 1, profile: 'abs:0.25', does: 'Mantiene firme el tronco para que la espalda no se arquee.', note: '' },
       forearm: { tier: 1, profile: 'grip:0.25', labelSide: -1, does: 'Sostienen la barra detrás de la cabeza.', note: '' }
     },
     cues: [

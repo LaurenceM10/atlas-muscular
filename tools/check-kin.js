@@ -191,6 +191,46 @@ function timing(key, ex, prep) {
   const dip = sticking(ex);
   console.log('  timing: peak ' + (peak.con * prep.travel).toFixed(2) + ' / ' + (peak.ecc * prep.travel).toFixed(2) + ' m/s, slowest part of the effort at s ' + dip[0].toFixed(2) + ' (' + Math.round(dip[1] * 100) + '% of its peak), largest acceleration ' + (aMax * prep.travel).toFixed(1) + ' m/s²');
 }
+/* Distance from a point to the surface of the head, roughly: 1 is on it. */
+const headR = (p, q) => { const l = K.toLocal(p.fr, q), c = BODY.headC, r = BODY.headR; return Math.hypot((l[0] - c[0]) / r[0], (l[1] - c[1]) / r[1], (l[2] - c[2]) / r[2]); };
+const segDist = (p, a, b) => { const d = v.sub(b, a), t = Math.max(0, Math.min(1, v.dot(v.sub(p, a), d) / v.dot(d, d))); return v.len(v.sub(p, v.add(a, v.mul(d, t)))); };
+function legLengths(p, s) { for (const sd of [-1, 1]) { const L = p.legs[sd]; if (Math.abs(v.len(v.sub(L.K, L.H)) - BODY.thigh) > 1e-4 || Math.abs(v.len(v.sub(L.A, L.K)) - BODY.shin) > 1e-4) bad('leg length at ' + s); } }
+
+function thrust(ex, prep) {
+  const k = ex.kin; let y = -9, foot = null, gap = 9;
+  for (let i = 0; i <= 20; i++) {
+    const s = i / 20, p = K.pose(s, prep), L = p.legs[1], r = p.sides[1]; legLengths(p, s);
+    if (p.fr.o[1] < y) bad('hips not rising at ' + s); y = p.fr.o[1];
+    if (foot && v.len(v.sub(L.A, foot)) > 1e-9) bad('the feet slide at ' + s); foot = L.A;
+    if (p.bar[1] < 0.225) bad('the plates go through the floor at ' + s);
+    if (p.fr.o[1] - 0.10 < 0.03) bad('the hips rest on the floor at ' + s);
+    gap = Math.min(gap, segDist(p.bar, [0, L.H[1], L.H[2]], [0, L.K[1], L.K[2]]));
+    for (const q of [r.E, v.lerp3(r.E, r.W, 0.3)]) if (q[2] < k.benchZ + k.edge + 0.03 && q[1] < k.benchY + 0.03) bad('elbow in the bench at ' + s);
+  }
+  const b = K.pose(1, prep), L = b.legs[1], tib = v.deg(Math.atan2(L.K[2] - L.A[2], L.K[1] - L.A[1]));
+  console.log('  top: shin ' + tib.toFixed(1) + '° from vertical, hip ' + b.angles.hip.toFixed(1) + '°, knee ' + b.angles.knee.toFixed(1) + '°; bar to the thigh bone ' + gap.toFixed(3) + ' at least; bottom: hip ' + K.pose(0, prep).angles.hip.toFixed(1) + '°, bar at ' + K.pose(0, prep).bar[1].toFixed(3));
+  if (Math.abs(tib) > 3) bad('shins not vertical at the top'); if (b.angles.hip > 8) bad('hips not extended at the top');
+  if (gap < 0.12) bad('the bar sinks into the thighs');
+}
+
+function triceps(ex, prep) {
+  const k = ex.kin, a = K.pose(0, prep), over = k.raise > 90; let bend = 999, head = 9, body = 9, thigh = 9, roll = 0, cable = 9, f0 = null;
+  for (let i = 0; i <= 40; i++) {
+    const s = i / 40, p = K.pose(s, prep), r = p.sides[1], L = p.legs[1]; legLengths(p, s);
+    if (v.len(v.sub(r.E, a.sides[1].E)) > 1e-9 || v.len(v.sub(r.S, a.sides[1].S)) > 1e-9) bad('the arm moves at ' + s);
+    if (p.angles.elbow > bend + 1e-6) bad('elbow not extending at ' + s); bend = p.angles.elbow;
+    for (let j = 0; j <= 10; j++) { const t = j / 10; head = Math.min(head, headR(p, v.lerp3(r.E, r.W, t)), headR(p, v.lerp3([0, p.bar[1], p.bar[2]], [0.26, p.bar[1], p.bar[2]], t))); }
+    const u = v.norm(v.sub(r.E, r.S)), w = v.sub(r.W, r.E), f = v.norm(v.sub(w, v.mul(u, v.dot(w, u)))); f0 = f0 || f;
+    roll = Math.max(roll, v.deg(Math.acos(Math.max(-1, Math.min(1, v.dot(f, f0))))));   // the arm must not turn about itself: it would take the three heads with it
+    for (let j = 0; j <= 40; j++) cable = Math.min(cable, headR(p, v.lerp3(p.bar, [0, k.pulley[0], k.pulley[1]], j / 40)));
+    if (!over) { body = Math.min(body, K.torsoRadius(K.toLocal(p.fr, p.bar))); thigh = Math.min(thigh, segDist([L.H[0], p.bar[1], p.bar[2]], L.H, L.K)); }
+  }
+  console.log('  elbow ' + a.angles.elbow.toFixed(0) + '° → ' + bend.toFixed(1) + '°, head ' + head.toFixed(2) + ' radii away, cable ' + cable.toFixed(2) + ', the arm turns ' + roll.toFixed(0) + '°' + (over ? '' : ', trunk ' + body.toFixed(2) + ', thigh bone ' + thigh.toFixed(3) + ' m'));
+  if (bend < 4) bad('elbow locked: the forearm loses its plane'); if (bend > 20) bad('elbow does not extend');
+  if (roll > 20) bad('the arm turns about itself'); if (cable < 1.35) bad('the cable brushes the head');
+  if (head < 1.12) bad('bar or forearm in the head'); if (!over && body < 1.1) bad('bar in the trunk'); if (!over && thigh < 0.10) bad('bar in the thighs');
+}
+
 /* Slowest moment of the working stroke after its first peak and before the last stretch of it. */
 function sticking(ex) {
   const T = ex.tempo, total = T.con + T.hold + T.ecc + T.stretch, up = ex.effortFlip, a = up ? T.con + T.hold : 0, d = up ? T.ecc : T.con; let top = 0, best = [NaN, 1], low = 9;
@@ -202,7 +242,7 @@ Object.keys(D.exercises).forEach((key) => {
   const ex = D.exercises[key], prep = K.prepare(ex.kin), before = fails;
   console.log(key + ': travel ' + prep.travel.toFixed(3) + ' m');
   common(key, ex, prep); smoothPoses(key, prep); timing(key, ex, prep);
-  (ex.kin.type === 'row' ? row : ex.kin.type === 'squat' ? squat : ex.kin.type === 'knee' ? knee : ex.kin.type === 'hinge' ? hinge : ex.kin.type === 'ankle' ? ankle : pulldown)(ex, prep);
+  (ex.kin.type === 'row' ? row : ex.kin.type === 'squat' ? squat : ex.kin.type === 'knee' ? knee : ex.kin.type === 'hinge' ? hinge : ex.kin.type === 'ankle' ? ankle : ex.kin.type === 'thrust' ? thrust : ex.kin.type === 'triceps' ? triceps : pulldown)(ex, prep);
   console.log(fails === before ? '  OK' : '  ' + (fails - before) + ' FAILS');
 });
 console.log(fails ? fails + ' FAILS IN TOTAL' : 'ALL OK');

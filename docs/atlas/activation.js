@@ -39,6 +39,8 @@
   }
   /* The long head of the triceps is drawn along the arm; what stretches it is the elbow bending and the arm going up. */
   const tricepsLength = (p) => 0.34 + 0.022 * (p.angles.elbow + p.angles.shoulder) * Math.PI / 180;
+  /* Its three heads on their own: only the long one crosses the shoulder. */
+  const HEADS = { triLong: tricepsLength, triLat: (p) => 0.24 + 0.022 * p.angles.elbow * Math.PI / 180, triMed: (p) => 0.20 + 0.022 * p.angles.elbow * Math.PI / 180 };
   const SPINE = { trapU: 0.60, trapM: 0.50, rhomb: 0.48, trapL: 0.33 };   // height on the spine, in the frame of the trunk
   function pathLength(o, c) {
     if (!o.build) return 1;   // erectors and abs move with the trunk, which is rigid here: they hold
@@ -55,7 +57,7 @@
     const keys = A.rig.keys, out = {}, raw = {}; keys.forEach((k) => { raw[k] = new Float32Array(STEPS + 1); });
     for (let i = 0; i <= STEPS; i++) {
       const p = K.pose(0.5 - 0.5 * Math.cos(Math.PI * i / STEPS), prep), c = A.sideCtx(p, 1);
-      keys.forEach((k) => { const m = A.tendonOf[k] || k, o = A.muscles[k][1][0]; raw[k][i] = ARMS[m] ? legLength(m, p) : m === 'triceps' ? tricepsLength(p) : pathLength(o, c); });
+      keys.forEach((k) => { const m = A.tendonOf[k] || k, o = A.muscles[k][1][0]; raw[k][i] = ARMS[m] ? legLength(m, p) : HEADS[m] ? HEADS[m](p) : m === 'triceps' ? tricepsLength(p) : pathLength(o, c); });
     }
     keys.forEach((k) => {
       const r = raw[k], lo = Math.min.apply(null, r), hi = Math.max.apply(null, r), change = (hi - lo) / hi;

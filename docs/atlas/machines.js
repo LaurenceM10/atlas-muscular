@@ -78,15 +78,20 @@
       return y;
     }
 
-    /* ---------- lat pulldown ---------- */
-    BUILD.pulldown = function (ex) {
-      const kin = ex.kin, g = new T.Group(), k = G.kit(g), hip = K.BODY.hipY, TZ = 0.80, H = 2.16, R = 0.05, PY = H - 0.115, C1 = [0, PY, kin.pulleyZ + R], C2 = [0, PY, TZ - R];
-      const t = tower(g, TZ, H, -1, G.faded), b = t.k;
-      b.sweep(F.frame, [[0, H, TZ + 0.03], [0, H, kin.pulleyZ - 0.03]], { w: 0.05, h: 0.085 });
+    /* Tower with an arm at the top that brings the cable forward: it comes down from the wheel C1, runs back to C2 and down to the stack. */
+    function highCable(g, TZ, H, pz, C1, C2, R) {
+      const PY = C1[1], t = tower(g, TZ, H, -1, G.faded), b = t.k;
+      b.sweep(F.frame, [[0, H, TZ + 0.03], [0, H, pz - 0.03]], { w: 0.05, h: 0.085 });
       SIDES.forEach((sd) => { b.gusset(F.frame, [sd * 0.025, H, TZ - 0.04], [sd, 0, 0], [0, 0, -1], 0.10, 0.14, 0.01); });
       b.pulley(C1, R, [0, H - 0.03, C1[2]]); b.pulley(C2, R, [0, H - 0.03, C2[2]]);
       b.wrap(C1, R, PI * 1.04, PI / 2); b.wrap(C2, R, PI / 2, 0); b.cable([0, PY + R, C1[2]], [0, PY + R, C2[2]]);
-      b.done();
+      b.done(); return t;
+    }
+
+    /* ---------- lat pulldown ---------- */
+    BUILD.pulldown = function (ex) {
+      const kin = ex.kin, g = new T.Group(), k = G.kit(g), hip = K.BODY.hipY, TZ = 0.80, H = 2.16, R = 0.05, PY = H - 0.115, C1 = [0, PY, kin.pulleyZ + R], C2 = [0, PY, TZ - R];
+      const t = highCable(g, TZ, H, kin.pulleyZ, C1, C2, R), b = t.k;
       /* seat on its telescopic post, and the thigh rollers on a bent arm between the knees */
       seat(k, 0.42, 0, hip - REST.sit + 0.006, 0.26, hip - 0.066, -0.13, 0.25);
       k.floorTube([0, -0.20], [0, TZ - 0.03], 0.07, 0.05, [0]); k.floorTube([-0.27, -0.10], [0.27, -0.10], 0.07, 0.05);
@@ -263,7 +268,7 @@
 
     /* ---------- barbell ---------- */
     /* Olympic bar with iron plates; the plates turn see-through from the side, where they would cover the legs. */
-    BUILD.barbell = function () {
+    function barbell(padded) {
       const g = new T.Group(), k = G.kit(g), pk = G.kit(g, G.ghost('plates', (yaw) => 0.8 * V.smooth((Math.abs(Math.sin(yaw)) - 0.86) / 0.11)));
       k.sweep(F.chrome, [[-0.655, 0, 0], [0.655, 0, 0]], { r: 0.0137, n: 18 });
       SIDES.forEach((sd) => {
@@ -274,9 +279,69 @@
         k.sweep(F.adjust, [[sd * 0.778, 0.036, 0.010], [sd * 0.790, 0.052, 0.004]], { w: 0.02, h: 0.012, up: [0, 0, 1] });
         pk.disc([sd * 0.683, 0, 0], [sd, 0, 0], 0.225, 0.038, '20 KG'); pk.disc([sd * 0.722, 0, 0], [sd, 0, 0], 0.225, 0.036, '20 KG'); pk.disc([sd * 0.755, 0, 0], [sd, 0, 0], 0.145, 0.028, '10 KG');
       });
+      if (padded) {   // foam sleeve, slit along the back, so that the bar does not dig into the hips
+        k.lathe(F.shell, [-0.215, 0, 0], [1, 0, 0], [[0.0145, 0], [0.038, 0], [0.044, 0.005], [0.045, 0.012], [0.045, 0.418], [0.044, 0.425], [0.038, 0.430], [0.0145, 0.430]], 30, 0.5);
+        SIDES.forEach((sd) => k.lathe(F.piping, [sd * 0.182, 0, 0], [1, 0, 0], [[0.0452, -0.011], [0.0462, -0.009], [0.0462, 0.009], [0.0452, 0.011]], 30, 0.5));
+      }
       k.done(); pk.done();
       return { group: g, foot: [], update: (p) => { g.position.set(p.bar[0], p.bar[1], p.bar[2]); } };
+    }
+    BUILD.barbell = () => barbell(false);
+
+    /* ---------- hip thrust: the same bar with a foam pad, and a bench across the upper back ---------- */
+    BUILD.thrust = function (ex) {
+      const kin = ex.kin, g = new T.Group(), k = G.kit(g), D = 0.32, W = 1.06, top = kin.benchY, z1 = kin.benchZ + kin.edge, zc = z1 - D / 2, bar = barbell(true); g.add(bar.group);
+      k.pad({ o: [0, top, zc], X: [1, 0, 0], Y: [0, 1, 0] }, W, D, { t: 0.085, r: 0.05, crown: 0.003, seam: 0, seamAxis: 'x' });
+      SIDES.forEach((sd) => {
+        const x = sd * (W / 2 - 0.13);
+        k.sweep(F.frame, [[x, top - 0.122, zc - D / 2 + 0.03], [x, top - 0.122, zc + D / 2 - 0.03]], { w: 0.06, h: 0.045 });
+        k.post(F.frame, x, zc, 0.062, top - 0.144, 0.06, 0.06);
+        k.gusset(F.frame, [x, 0.062, zc + 0.03], [0, 0, 1], [0, 1, 0], 0.07, 0.10); k.gusset(F.frame, [x, 0.062, zc - 0.03], [0, 0, -1], [0, 1, 0], 0.07, 0.10);
+        k.floorTube([x, zc - 0.21], [x, zc + 0.21], 0.06, 0.05);
+      });
+      k.sweep(F.frame, [[-(W / 2 - 0.16), 0.17, zc], [W / 2 - 0.16, 0.17, zc]], { w: 0.045, h: 0.045 });
+      k.done();
+      return { group: g, foot: k.foot, update: (p) => bar.update(p) };
     };
+
+    /* ---------- triceps at the cable ---------- */
+    /* Short straight bar on a swivel. Its eye points toward +Y, where the cable pulls. */
+    function shortBar(g) {
+      const bar = new T.Group(); bar.matrixAutoUpdate = false; g.add(bar); const k = G.kit(bar);
+      k.sweep(F.chrome, [[-0.265, 0, 0], [0.265, 0, 0]], { r: 0.0138, n: 18 });
+      SIDES.forEach((sd) => {
+        k.sweep(F.knurl, [[sd * 0.085, 0, 0], [sd * 0.250, 0, 0]], { r: 0.0142, n: 18 });
+        k.lathe(F.shell, [sd * 0.252, 0, 0], [sd, 0, 0], [[0.0138, 0], [0.020, 0.001], [0.021, 0.004], [0.021, 0.014], [0.018, 0.018], [0, 0.018]], 20);
+      });
+      k.lathe(F.steel, [-0.03, 0, 0], [1, 0, 0], [[0.0138, 0], [0.020, 0.002], [0.020, 0.058], [0.0138, 0.060]], 18);
+      k.lathe(F.steel, [0, 0.012, 0], [0, 1, 0], [[0.013, 0], [0.013, 0.012], [0.008, 0.016], [0.008, 0.026], [0.012, 0.030], [0.012, 0.050], [0.006, 0.055], [0.006, 0.074], [0, 0.075]], 14);
+      k.done();
+      return (p, to) => {   // turns so that the eye looks at the wheel
+        const Y = norm(sub(to, p)), Z = V.cross([1, 0, 0], Y); bar.matrix.makeBasis(v3([1, 0, 0]), v3(Y), v3(Z)); bar.matrix.setPosition(p[0], p[1], p[2]); bar.matrixWorldNeedsUpdate = true; return add(p, mul(Y, 0.082));
+      };
+    }
+    BUILD.pushdown = function (ex) {
+      const kin = ex.kin, g = new T.Group(), R = 0.05, H = kin.pulley[0] + 0.115, TZ = kin.pulley[1] + 0.46, C1 = [0, kin.pulley[0], kin.pulley[1]], C2 = [0, C1[1], TZ - R];
+      const t = highCable(g, TZ, H, C1[2] - R, C1, C2, R), hold = shortBar(g), c1 = G.link(g), c2 = G.link(g, true);
+      return {
+        group: g, foot: t.k.foot,
+        update: function (p) { const e = hold(p.bar, C1); c1(e, G.onWheel(C1, R, G.touch(e, C1, R, -1))); t.rise(p.pull); c2([0, t.hook + p.pull, TZ], [0, C1[1], TZ]); }
+      };
+    };
+    /* The same with the wheel low and behind: the cable passes under it, climbs the tower and comes down to the stack. */
+    BUILD.lowCable = function (ex) {
+      const kin = ex.kin, g = new T.Group(), R = 0.05, L = [0, kin.pulley[0], kin.pulley[1]], TZ = L[2] - 0.30, H = 1.62, C = [0, H - 0.115, TZ + R];
+      const t = tower(g, TZ, H, 1, G.faded), b = t.k, dz = C[2] - L[2], dy = C[1] - L[1], psi = Math.atan2(dy, dz) + Math.acos(2 * R / Math.hypot(dz, dy));
+      b.pulley(C, R, [0, H - 0.02, C[2]]); b.wrap(C, R, 0, PI);
+      b.wrap(L, R, psi, PI * 1.83); b.cable(G.onWheel(L, R, psi), G.onWheel(C, R, psi - PI)); b.pulley(L, R, [0, L[1], TZ + 0.02]);
+      b.sweep(F.frame, [[-0.172, L[1], TZ], [0.172, L[1], TZ]], { w: 0.05, h: 0.06 }); b.done();
+      const hold = shortBar(g), c1 = G.link(g), c2 = G.link(g, true);
+      return {
+        group: g, foot: b.foot,
+        update: function (p) { const e = hold(p.bar, L); c1(e, G.onWheel(L, R, G.touch(e, L, R, -1))); t.rise(p.pull); c2([0, t.hook + p.pull, TZ], [0, C[1], TZ]); }
+      };
+    };
+
 
     /* ---------- standing calf machine ---------- */
     /* A step under the balls of the feet, shoulder pads on a carriage that slides up two posts, and the stack between them. */

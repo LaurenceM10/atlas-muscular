@@ -13,6 +13,9 @@ Exercises so far:
 - Seated leg extension (`#extension-rodilla`)
 - Seated leg curl (`#curl-femoral-sentado`)
 - Romanian deadlift (`#peso-muerto-rumano`)
+- Barbell hip thrust (`#hip-thrust`)
+- Cable triceps pushdown (`#triceps-polea`)
+- Overhead cable triceps extension (`#triceps-sobre-cabeza`)
 - Standing calf raise (`#elevacion-talones`)
 - Tibialis raise against a wall (`#elevacion-puntas`)
 

@@ -84,7 +84,7 @@
     const alike = (p, q) => { for (let i = 0; i <= N; i++) if (Math.abs(p[i] - q[i]) > 0.035) return false; return true; };
     groups = [];
     order.forEach((k) => {
-      const tier = UI.EX.muscles[k].tier, g = few && tier > 1 ? null : groups.find((x) => x.tier === tier && alike(effort[x.keys[0]], effort[k]));
+      const tier = UI.EX.muscles[k].tier, g = groups.find((x) => x.tier === tier && (!(few && tier > 1) || whole(x.keys[0]) === whole(k)) && alike(effort[x.keys[0]], effort[k]));
       if (g) g.keys.push(k); else groups.push({ tier, keys: [k] });
     });
     const main2 = groups.filter((g) => g.tier > 1).length; groups.most = Math.max(Math.min(main2, most), Math.min(3, groups.length));

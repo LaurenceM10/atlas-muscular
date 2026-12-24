@@ -20,6 +20,9 @@
     brach: { name: 'Braquial', short: 'Braquial', latin: 'Brachialis', origin: 'Mitad distal de la cara anterior del húmero', insertion: 'Tuberosidad y apófisis coronoides del cúbito', labelSide: -1 },
     brad: { name: 'Braquiorradial', short: 'Braquiorradial', latin: 'Brachioradialis', origin: 'Cresta supracondílea lateral del húmero', insertion: 'Apófisis estiloides del radio', labelSide: 1 },
     triceps: { name: 'Tríceps · cabeza larga', short: 'Tríceps (c. larga)', latin: 'Triceps brachii, caput longum', origin: 'Tubérculo infraglenoideo de la escápula', insertion: 'Olécranon', labelSide: -1 },
+    triLong: { name: 'Tríceps · cabeza larga', short: 'Tríceps (c. larga)', latin: 'Triceps brachii, caput longum', origin: 'Tubérculo infraglenoideo de la escápula', insertion: 'Olécranon', labelSide: -1 },
+    triLat: { name: 'Tríceps · cabeza lateral', short: 'Tríceps (c. lateral)', latin: 'Triceps brachii, caput laterale', origin: 'Cara posterior del húmero, por encima del surco del nervio radial', insertion: 'Olécranon', labelSide: 1 },
+    triMed: { name: 'Tríceps · cabeza medial', short: 'Tríceps (c. medial)', latin: 'Triceps brachii, caput mediale', origin: 'Cara posterior del húmero, por debajo del surco del nervio radial', insertion: 'Olécranon', labelSide: -1 },
     forearm: { name: 'Flexores del antebrazo', short: 'Flexores antebrazo', latin: 'Mm. flexores antebrachii', origin: 'Epicóndilo medial del húmero, cúbito y radio', insertion: 'Carpo, metacarpo y falanges', labelSide: -1 },
     pec: { name: 'Pectoral mayor · porción esternocostal', short: 'Pectoral mayor', latin: 'Pectoralis major, pars sternocostalis', origin: 'Esternón y cartílagos costales 1–6', insertion: 'Labio lateral del surco intertubercular', labelSide: 1 },
     erector: { name: 'Erectores espinales', short: 'Erectores', latin: 'Erector spinae', origin: 'Sacro, cresta ilíaca y apófisis espinosas lumbares', insertion: 'Costillas y vértebras torácicas', labelSide: 1 },
@@ -49,6 +52,72 @@
   };
 
   const sources = {
+    contreras2015: {
+      short: 'Contreras et al. 2015',
+      cite: 'Contreras B., Vigotsky A.D., Schoenfeld B.J., Beardsley C., Cronin J. (2015). A comparison of gluteus maximus, biceps femoris, and vastus lateralis electromyographic activity in the back squat and barbell hip thrust exercises. J Appl Biomech 31(6):452–458.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/26214739/',
+      what: '13 mujeres entrenadas, 10RM: EMG de glúteo, bíceps femoral y vasto lateral en hip thrust y sentadilla.'
+    },
+    neto2019: {
+      short: 'Neto et al. 2019',
+      cite: 'Neto W.K., Vieira T.L., Gama E.F. (2019). Barbell hip thrust, muscular activation and performance: a systematic review. J Sports Sci Med 18(2):198–206.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/31191088/',
+      what: 'Revisión sistemática de 12 artículos sobre activación y rendimiento con hip thrust.'
+    },
+    mccurdy2021: {
+      short: 'McCurdy et al. 2021',
+      cite: 'McCurdy K., Walker J., Kelly C., Polinski M. (2021). Hip and knee extensor activation during the hip thrust and rear-foot-elevated split squat in trained females. J Strength Cond Res 35(5):1201–1207.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/33900255/',
+      what: '20 mujeres entrenadas, 80% 1RM: EMG de glúteo, cuádriceps e isquiotibiales por tramos del recorrido.'
+    },
+    brazil2021: {
+      short: 'Brazil et al. 2021',
+      cite: 'Brazil A., Needham L., Palmer J.L., Bezodis I.N. (2021). A comprehensive biomechanical analysis of the barbell hip thrust. PLoS ONE 16(3):e0249307.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/33780488/',
+      what: '19 hombres entrenados, 70% 1RM: momentos de fuerza en cadera, rodilla, tobillo y tronco.'
+    },
+    otsuka2021: {
+      short: 'Otsuka et al. 2021',
+      cite: 'Otsuka M., Honjo T., Nagano A., Isaka T. (2021). Kinetics in lumbosacral and lower-limb joints of sprinters during barbell hip thrust compared to deadlift and back squat. PLoS ONE 16(7):e0251418.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/34197487/',
+      what: '11 velocistas, 6RM: momentos de fuerza en zona lumbar, cadera y rodilla en hip thrust, peso muerto y sentadilla.'
+    },
+    kassiano2024: {
+      short: 'Kassiano et al. 2024',
+      cite: 'Kassiano W. et al. (2024). Addition of the barbell hip thrust elicits greater increases in gluteus maximus muscle thickness in untrained young women. Int J Strength Cond 4(1).',
+      url: 'https://doi.org/10.47206/ijsc.v4i1.284',
+      what: '33 mujeres sin experiencia, 10 semanas: prensa y peso muerto con piernas rígidas, con o sin hip thrust añadido.'
+    },
+    maeo2023: {
+      short: 'Maeo et al. 2023',
+      cite: 'Maeo S. et al. (2023). Triceps brachii hypertrophy is substantially greater after elbow extension training performed in the overhead versus neutral arm position. Eur J Sport Sci 23(7):1240–1250.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/35819335/',
+      what: '21 adultos, 12 semanas en polea, 5×10 al 70% 1RM: un brazo por encima de la cabeza y el otro junto al cuerpo. Resonancia.'
+    },
+    kholinne2018: {
+      short: 'Kholinne et al. 2018',
+      cite: 'Kholinne E. et al. (2018). The different role of each head of the triceps brachii muscle in elbow extension. Acta Orthop Traumatol Turc 52(3):201–205.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/29503079/',
+      what: '10 personas: EMG y modelo de fuerza de cada cabeza con el hombro a 0, 45, 90, 135 y 180°.'
+    },
+    davidson2010: {
+      short: 'Davidson y Rice 2010',
+      cite: 'Davidson A.W., Rice C.L. (2010). Effect of shoulder angle on the activation pattern of the elbow extensors during a submaximal isometric fatiguing contraction. Muscle Nerve 42(4):514–521.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/20740626/',
+      what: '10 hombres jóvenes, EMG con electrodos finos, contracción sostenida con el hombro a 0 y a 90°.'
+    },
+    rendos2016: {
+      short: 'Rendos et al. 2016',
+      cite: 'Rendos N.K. et al. (2016). Differences in muscle activity during cable resistance training are influenced by variations in handle types. J Strength Cond Res 30(7):2001–2009.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/26694502/',
+      what: 'Extensión de tríceps en polea de 90 a 0° con tres agarres: uno normal y dos con bola. EMG.'
+    },
+    hussain2020: {
+      short: 'Hussain et al. 2020',
+      cite: 'Hussain J., Sundaraj K., Subramaniam I.D., Lam C.K. (2020). Muscle fatigue in the three heads of triceps brachii during intensity and speed variations of triceps push-down exercise. Front Physiol 11:112.',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/32153422/',
+      what: '25 personas, extensión en polea al 30, 45 y 60% 1RM y tres velocidades, hasta el fallo. EMG.'
+    },
     andersen2014: {
       short: 'Andersen et al. 2014',
       cite: 'Andersen V. et al. (2014). Effects of grip width on muscle strength and activation in the lat pull-down. J Strength Cond Res 28(4):1135–1142.',
@@ -831,7 +900,204 @@
     caveat: 'El esfuerzo calculado es mayor justo al despegar las puntas; arriba la palanca es menor, aunque se sienta duro porque el músculo está muy acortado. Con la pared solo cargas tu propio peso. Para progresar: aleja los pies, hazlo a una pierna o usa una máquina o barra para tibial. El ángulo del tobillo parte de unos 17° con el pie plano, porque la pierna está inclinada, y baja hasta unos −16° con la punta arriba.'
   };
 
-  const AREAS = { Espalda: ['jalon-abierto', 'remo-abierto'], Muslo: ['sentadilla-hack', 'sentadilla-hack-profunda', 'extension-rodilla', 'curl-femoral-sentado', 'peso-muerto-rumano'], 'Pierna baja': ['elevacion-talones', 'elevacion-puntas'] };
+  exercises['hip-thrust'] = {
+    name: 'Hip thrust',
+    variant: 'Barra',
+    grip: 'Parte alta de la espalda en el borde del banco, pies a la anchura de las caderas, barra con almohadilla en el pliegue de la cadera',
+    actions: [['Cadera', 'Extensión al subir, flexión al bajar'], ['Rodilla', 'Sigue doblada, algo más de 90°'], ['Espalda', 'Gira sobre el banco sin arquearse']],
+    tempo: { con: 1.3, hold: 0.7, ecc: 2.1, stretch: 0.4, move: 'empuje' },
+    tempoWords: ['subida', 'pausa arriba', 'bajada'],
+    segs: ['Sube', 'Aprieta', 'Baja', 'Abajo'],
+    phases: {
+      con: ['Concéntrica', 'subes la cadera'], hold: ['Bloqueo', 'aprieta el glúteo arriba'],
+      ecc: ['Excéntrica', 'bajas frenando'], stretch: ['Abajo', 'cadera flexionada, sin tocar el suelo']
+    },
+    hud: [['Cadera', 'hip'], ['Rodilla', 'knee'], ['Torso', 'lean']],
+    aria: 'Figura 3D haciendo hip thrust con barra, con la espalda en un banco. Arrastra para girarla.',
+    machine: 'thrust', defaultMuscle: 'gluteMax',
+    view: { target: [0, 0.42, -0.10], fitH: 0.72, fitW: 1.02, floorZ: -0.1, shadow: 1.9, noFade: true, yaw: 1.25, pitch: 0.07, contact: [Math.PI / 2, 0.6],
+      narrow: { target: [0, 0.42, -0.12], fitH: 0.8, fitW: 0.86 } },
+    kin: { type: 'thrust', benchY: 0.44, benchZ: -0.36, edge: 0.024, contactY: 0.36, leanBot: 46, leanTop: 88, kneeTop: 97, ankleHalf: 0.17, toeOut: 12, kneeOut: 0.3, barY: 0.012, gripHalf: 0.31, armPole: [1, -0.2, -0.2] },
+    muscles: {
+      gluteMax: { tier: 3, profile: 'hip:1', does: 'Extiende la cadera y levanta la barra.', note: 'En 9 semanas creció de forma parecida con hip thrust que con sentadilla (Plotkin 2023).', src: ['plotkin2023'] },
+      bicFem: { tier: 2, profile: 'hip:0.7', does: 'La cabeza larga ayuda a extender la cadera, pero con la rodilla tan doblada está acortada y aporta menos.', note: 'En una comparación con la sentadilla se activó más (Contreras 2015), pero los isquiotibiales apenas crecieron en 9 semanas (Plotkin 2023).', src: ['contreras2015', 'plotkin2023'] },
+      semiten: { tier: 2, profile: 'hip:0.7', does: 'Ayuda a extender la cadera desde una posición acortada.', note: '' },
+      semimem: { tier: 2, profile: 'hip:0.7', does: 'Ayuda a extender la cadera desde una posición acortada.', note: '' },
+      adductor: { tier: 2, profile: 'hip:0.7', does: 'El aductor mayor ayuda a extender la cadera, sobre todo abajo.', note: 'Creció más con sentadilla que con hip thrust (Plotkin 2023).', src: ['plotkin2023'] },
+      erector: { tier: 2, profile: 'spine:0.7', does: 'Mantienen la espalda recta entre el banco y la cadera.', note: '' },
+      vastLat: { tier: 2, profile: 'knee:0.7', does: 'Empuja el suelo evitando que la rodilla se doble más.', note: 'Su activación no fue distinta de la de la sentadilla en Contreras 2015, pero el cuádriceps creció más con sentadilla (Plotkin 2023).', src: ['contreras2015', 'plotkin2023'] },
+      vastMed: { tier: 2, profile: 'knee:0.7', does: 'Empuja el suelo junto al vasto lateral.', note: '' },
+      rectFem: { tier: 1, profile: 'knee:0.4', does: 'Ayuda en la rodilla, aunque a la vez tira de la cadera en contra del movimiento.', note: '' },
+      forearm: { tier: 1, profile: 'grip:0.25', quiet: true, labelSide: -1, does: 'Sujetan la barra para que no ruede.', note: '' }
+    },
+    cues: [
+      'Apoya el borde del banco justo debajo de las escápulas y pon los pies donde las tibias queden verticales arriba.',
+      'Sube empujando con todo el pie, hasta que el torso y los muslos queden en línea.',
+      'Barbilla recogida y costillas abajo. Mira hacia delante, no al techo.',
+      'Baja frenando, sin dejar caer la cadera.'
+    ],
+    errors: [
+      ['Arquear la zona lumbar arriba', 'Termina con el glúteo, no con la espalda: costillas abajo y barbilla recogida.'],
+      ['Pies demasiado lejos o demasiado cerca', 'Muévelos hasta que la tibia quede vertical con la cadera arriba.'],
+      ['Quedarte a medias', 'Sube hasta que la cadera esté extendida. Si no llegas, quita peso.'],
+      ['Barra sin almohadilla', 'Usa una almohadilla gruesa y colócala en el pliegue de la cadera, no sobre el abdomen.']
+    ],
+    feel: 'El glúteo, sobre todo al apretar arriba. Si lo notas más en los isquiotibiales, acerca un poco los pies; si es en el cuádriceps, aléjalos; si es en la zona lumbar, baja el peso y no arquees.',
+    findings: [
+      {
+        title: 'Hace crecer el glúteo de forma parecida a la sentadilla',
+        body: 'En 34 personas sin experiencia, nueve semanas de hip thrust o de sentadilla dieron un crecimiento parecido del glúteo. La sentadilla hizo crecer más el cuádriceps y los aductores. Una revisión posterior concluye que varios ejercicios de cadera hacen crecer el glúteo.',
+        level: 'limitada', src: ['plotkin2023', 'krause2025']
+      },
+      {
+        title: 'La cadera hace más fuerza abajo que arriba',
+        body: 'Dos estudios midieron la fuerza que hace la cadera: es mayor al empezar a subir y baja hacia el bloqueo, hasta quedar en un tercio en uno de ellos. En cambio, en otro estudio con 20 mujeres, la actividad eléctrica del glúteo fue mayor en el último tercio. Puede que arriba, con el músculo acortado, haga falta más señal para dar menos fuerza; esos estudios no lo comprobaron.',
+        level: 'moderada', src: ['brazil2021', 'otsuka2021', 'mccurdy2021']
+      },
+      {
+        title: 'Activa más el glúteo que la sentadilla, pero eso no asegura que crezca más',
+        body: 'Una revisión de 12 estudios encontró más actividad de glúteo y bíceps femoral que en la sentadilla. Aun así, en el estudio que midió ambas cosas, la actividad del primer día no predijo de forma consistente el crecimiento.',
+        level: 'moderada', src: ['neto2019', 'contreras2015', 'plotkin2023']
+      },
+      {
+        title: 'Sumarlo a la prensa y al peso muerto dio más glúteo',
+        body: 'En 33 mujeres sin experiencia, 10 semanas: el grosor del glúteo aumentó un 9,3% con hip thrust añadido y un 6,0% sin él. Como se sumó un ejercicio, no se sabe si la causa fue el hip thrust o el trabajo extra.',
+        level: 'limitada', src: ['kassiano2024']
+      },
+      stopAt('para cuando ya no llegues a extender la cadera del todo, o cuando empieces a arquear la espalda para terminar.'), volume
+    ],
+    caveat: 'El reparto entre cadera y rodilla es un cálculo con una barra de 100 kg: depende de cuánto empujes los pies hacia delante, y eso cambia de una persona a otra. A la rodilla le pone un mínimo, porque en los estudios trabajó todo el recorrido. En Brazil 2021 la caída del esfuerzo de la cadera al subir fue mayor que la que da este cálculo.'
+  };
+
+  /* The two triceps exercises share the machine's idea and most of the muscles; what changes is where the arm points. */
+  const lateral = { tier: 3, profile: 'elbow:1', does: 'Extiende el codo. No cruza el hombro, así que subir o bajar el brazo no cambia cuánto se estira.', note: '' };
+  exercises['triceps-polea'] = {
+    name: 'Extensión de tríceps en polea',
+    variant: 'Barra recta',
+    grip: 'De pie frente a la polea alta, agarre prono a la anchura de los hombros, codos junto al costado',
+    actions: [['Codo', 'Extensión al bajar, flexión al subir'], ['Hombro', 'Quieto, brazo junto al torso'], ['Torso', 'Algo inclinado, quieto']],
+    tempo: { con: 1.1, hold: 0.5, ecc: 2.0, stretch: 0.4, move: 'triceps' },
+    tempoWords: ['bajada', 'pausa abajo', 'subida'],
+    segs: ['Estira', 'Aprieta', 'Vuelve', 'Arriba'],
+    phases: {
+      con: ['Concéntrica', 'estiras los codos'], hold: ['Contracción', 'brazos casi estirados'],
+      ecc: ['Excéntrica', 'subes frenando'], stretch: ['Arriba', 'codos doblados, sin adelantarlos']
+    },
+    hud: [['Codo', 'elbow'], ['Hombro', 'shoulder'], ['Torso', 'lean']],
+    aria: 'Figura 3D haciendo extensión de tríceps en polea alta con barra. Arrastra para girarla.',
+    machine: 'pushdown', defaultMuscle: 'triLat',
+    view: { target: [0, 1.28, 0.14], fitH: 0.92, fitW: 0.74, floorZ: 0.2, shadow: 1.6, yaw: 2.3, pitch: 0.1, contact: [Math.PI / 2, 2.4],
+      narrow: { target: [0, 1.08, 0.1], fitH: 1.16, fitW: 0.62 } },
+    kin: { type: 'triceps', lean: -9, shin: 7, thigh: 8, ankleHalf: 0.13, toeOut: 8, raise: 14, elbowOut: 2, scap: [0, -0.012, 0], upRot: 0, bendStart: 112, bendEnd: 10, gripHalf: 0.21, pulley: [2.045, 0.60] },
+    muscles: {
+      triLat: vary(lateral, { note: 'Junto con la medial creció un 10,5% en 12 semanas con el brazo abajo (Maeo 2023).', src: ['maeo2023'] }),
+      triMed: vary(lateral, { note: 'Está debajo de las otras dos: solo asoma cerca del codo.' }),
+      triLong: { tier: 3, profile: 'elbow:1', does: 'Extiende el codo y ayuda a mantener el brazo junto al cuerpo. Con el brazo abajo está poco estirada.', note: 'Creció un 19,6% en 12 semanas con el brazo abajo y un 28,5% con el brazo por encima de la cabeza (Maeo 2023). Con el brazo abajo fue la cabeza con más fuerza y actividad en un estudio de 10 personas (Kholinne 2018).', src: ['maeo2023', 'kholinne2018'] },
+      latU: { tier: 1, profile: 'shoulderDown:0.4', quiet: true, does: 'Evita que el cable se lleve el brazo hacia delante.', note: '' },
+      latM: { tier: 1, profile: 'shoulderDown:0.4', does: 'Evita que el cable se lleve el brazo hacia delante.', note: '' },
+      latL: { tier: 1, profile: 'shoulderDown:0.4', quiet: true, does: 'Evita que el cable se lleve el brazo hacia delante.', note: '' },
+      teres: { tier: 1, profile: 'shoulderDown:0.4', does: 'Mantiene el brazo pegado al costado.', note: '' },
+      deltP: { tier: 1, profile: 'shoulderDown:0.4', does: 'Ayuda a que el codo no se adelante.', note: '' },
+      abs: { tier: 1, profile: 'abs:0.4', does: 'Evita que el cable te enderece.', note: '' },
+      forearm: { tier: 1, profile: 'grip:0.25', labelSide: -1, does: 'Mantienen las muñecas rectas sobre la barra.', note: '' }
+    },
+    cues: [
+      'Inclina un poco el torso desde la cadera y deja las rodillas sueltas.',
+      'Codos junto al costado, quietos: solo se mueve el antebrazo.',
+      'Estira hasta casi bloquear el codo y aprieta un instante.',
+      'Sube frenando hasta que las manos queden a la altura del pecho.'
+    ],
+    errors: [
+      ['Adelantar los codos al subir', 'Detén la subida cuando el antebrazo pase un poco de la horizontal. Si el codo se adelanta, el hombro le quita trabajo al tríceps.'],
+      ['Empujar con el cuerpo', 'Si tienes que echarte encima de la barra, quita peso.'],
+      ['Doblar las muñecas', 'Muñeca recta, en línea con el antebrazo.'],
+      ['Quedarte a medias abajo', 'Estira el codo casi del todo en cada repetición.']
+    ],
+    feel: 'La parte de atrás del brazo. Si lo notas en el hombro o en el pecho, estás empujando con el cuerpo: baja el peso y fija los codos.',
+    findings: [
+      {
+        title: 'Funciona, pero con el brazo arriba creció más',
+        body: 'En 21 adultos que entrenaron cada brazo de una forma, 12 semanas en polea hicieron crecer el tríceps un 13,9% con el brazo junto al cuerpo y un 19,9% por encima de la cabeza. Entrenaron un brazo cada vez, de 90 a 0° de codo.',
+        level: 'limitada', src: ['maeo2023']
+      },
+      {
+        title: 'Cambiar el tipo de mango no cambió la actividad del tríceps',
+        body: 'Se comparó un mango normal con dos de bola: la actividad de las cabezas larga y lateral no cambió, solo la de algunos músculos del antebrazo. En la práctica, elige el que te resulte cómodo. Ese estudio no comparó la barra con la cuerda.',
+        level: 'limitada', src: ['rendos2016']
+      },
+      {
+        title: 'Las tres cabezas se cansan a un ritmo parecido',
+        body: 'En 25 personas llevadas hasta el fallo, las tres cabezas se fatigaron a un ritmo comparable con los tres pesos (30, 45 y 60% 1RM) y las tres velocidades probadas. Con más peso o más velocidad, las tres se cansaron antes. Mide cansancio, no crecimiento.',
+        level: 'limitada', src: ['hussain2020']
+      },
+      stopAt('para cuando los codos empiecen a adelantarse o tengas que empujar con el cuerpo.'), volume
+    ],
+    caveat: 'El esfuerzo es mayor con el codo cerca de 90° y menor abajo, porque el antebrazo queda casi en línea con el cable y la palanca se acorta. Cambia según lo lejos que te pongas de la polea. El cálculo usa 20 kg.'
+  };
+
+  exercises['triceps-sobre-cabeza'] = {
+    name: 'Extensión de tríceps sobre la cabeza',
+    variant: 'Polea baja, de espaldas',
+    grip: 'De espaldas a la polea baja, brazos junto a la cabeza, agarre prono algo más estrecho que los hombros. También se puede hacer con cuerda',
+    actions: [['Codo', 'Extensión al subir, flexión al bajar'], ['Hombro', 'Quieto, brazo apuntando arriba'], ['Torso', 'Algo inclinado, quieto']],
+    tempo: { con: 1.2, hold: 0.4, ecc: 2.2, stretch: 0.5, move: 'tricepsAlto' },
+    tempoWords: ['subida', 'pausa arriba', 'bajada'],
+    segs: ['Extiende', 'Aprieta', 'Vuelve', 'Abajo'],
+    phases: {
+      con: ['Concéntrica', 'estiras los codos'], hold: ['Contracción', 'brazos casi estirados'],
+      ecc: ['Excéntrica', 'vuelves frenando'], stretch: ['Estiramiento', 'manos detrás de la cabeza']
+    },
+    hud: [['Codo', 'elbow'], ['Hombro', 'shoulder'], ['Torso', 'lean']],
+    aria: 'Figura 3D haciendo extensión de tríceps por encima de la cabeza, de espaldas a una polea baja. Arrastra para girarla.',
+    machine: 'lowCable', defaultMuscle: 'triLong',
+    view: { target: [0, 1.30, -0.12], fitH: 0.96, fitW: 0.82, floorZ: -0.3, shadow: 1.8, yaw: 0.5, pitch: 0.08, tower: Math.PI, contact: [Math.PI / 2, 2.4],
+      narrow: { target: [0, 1.12, -0.06], fitH: 1.22, fitW: 0.64 } },
+    kin: { type: 'triceps', lean: -15, split: [0.12, -0.30], rearKnee: 9, shin: 9, thigh: 10, ankleHalf: 0.12, toeOut: 6, raise: 176, elbowOut: -3, scap: [-0.004, 0.03, 0.005], upRot: 45, bendStart: 122, bendEnd: 8, gripHalf: 0.16, pulley: [0.32, -0.85] },
+    muscles: {
+      triLong: { tier: 3, profile: 'elbow:1', does: 'Extiende el codo. Es la única cabeza que cruza el hombro, y con el brazo arriba está muy estirada.', note: 'Creció un 28,5% en 12 semanas con el brazo arriba y un 19,6% con el brazo abajo (Maeo 2023).', src: ['maeo2023'] },
+      triLat: vary(lateral, { note: 'Junto con la medial creció un 14,6% con el brazo arriba y un 10,5% con el brazo abajo (Maeo 2023).', src: ['maeo2023'] }),
+      triMed: vary(lateral, { note: 'Según un modelo con datos de 10 personas, con el hombro a 90° o más hizo más fuerza que las otras dos (Kholinne 2018).', src: ['kholinne2018'] }),
+      latU: { tier: 1, profile: 'shoulderDown:0.4', quiet: true, does: 'Evita que el cable se lleve los brazos hacia atrás.', note: '' },
+      latM: { tier: 1, profile: 'shoulderDown:0.4', does: 'Evita que el cable se lleve los brazos hacia atrás.', note: '' },
+      latL: { tier: 1, profile: 'shoulderDown:0.4', quiet: true, does: 'Evita que el cable se lleve los brazos hacia atrás.', note: '' },
+      abs: { tier: 1, profile: 'abs:0.4', does: 'Evita que el cable te arquee la espalda hacia atrás.', note: '' },
+      forearm: { tier: 1, profile: 'grip:0.25', labelSide: -1, does: 'Sostienen la barra detrás de la cabeza.', note: '' }
+    },
+    cues: [
+      'De espaldas a la polea, da un paso adelante para tensar el cable. Deja un pie delante y otro detrás, e inclina un poco el torso.',
+      'Brazos al lado de la cabeza, quietos. Los codos miran hacia delante, no hacia los lados.',
+      'Estira los codos hasta casi bloquearlos, hacia arriba y adelante.',
+      'Vuelve frenando hasta notar el estiramiento detrás del brazo.'
+    ],
+    errors: [
+      ['Arquear la espalda', 'Costillas abajo y abdomen firme. Si no puedes, quita peso.'],
+      ['Abrir los codos hacia los lados', 'Llévalos hacia delante hasta donde el hombro lo permita sin molestias.'],
+      ['Mover los brazos', 'El brazo se queda quieto; solo se mueve el antebrazo.'],
+      ['Acortar la vuelta', 'Vuelve con control hasta doblar bien los codos, sin perder la postura ni forzar el hombro.']
+    ],
+    feel: 'Con los codos doblados, estiramiento en la parte de atrás del brazo, cerca de la axila; al extenderlos, esfuerzo del tríceps. Si molesta el hombro o el codo, usa cuerda, baja el peso o quédate con la versión de brazo abajo.',
+    findings: [
+      {
+        title: 'Hizo crecer más el tríceps que con el brazo abajo',
+        body: 'Doce semanas en polea, un brazo de cada forma, en 21 adultos: el tríceps creció un 19,9% con el brazo arriba y un 13,9% con el brazo junto al cuerpo. La cabeza larga, un 28,5% y un 19,6%. Las otras dos se midieron juntas: 14,6% y 10,5%. Y eso con entre un 34 y un 39% menos de peso.',
+        level: 'limitada', src: ['maeo2023']
+      },
+      {
+        title: 'Con el brazo arriba, no está claro qué cabeza trabaja más',
+        body: 'Un estudio calculó con un modelo que, con el hombro a 90° o más, la cabeza medial hace más fuerza que las otras dos. Otro midió más actividad de la cabeza larga a 90° que a 0°, al final de una contracción mantenida, pero no probó el brazo por encima de la cabeza. Participaron 10 personas en cada uno y ninguno midió crecimiento.',
+        level: 'limitada', src: ['kholinne2018', 'davidson2010']
+      },
+      {
+        title: 'Por qué crecería más',
+        body: 'La explicación habitual es que la cabeza larga trabaja más estirada. Pero también crecieron más las otras dos, que no cambian de longitud con el hombro, así que ese estiramiento, por sí solo, no lo explica.',
+        level: 'hipotesis', src: ['maeo2023']
+      },
+      stopAt('para cuando la espalda empiece a arquearse o los codos se abran.'), volume
+    ],
+    caveat: 'El esfuerzo es mayor con el codo a unos 80 o 90° y menor con los brazos casi estirados. El cálculo usa 13 kg, un tercio menos que en la versión de brazo abajo, parecido a la diferencia del estudio de Maeo. Ese estudio entrenó de 90 a 0° de codo; aquí el codo se dobla más, y ese tramo extra no se midió en él.'
+  };
+
+  const AREAS = { Espalda: ['jalon-abierto', 'remo-abierto'], Muslo: ['sentadilla-hack', 'sentadilla-hack-profunda', 'extension-rodilla', 'curl-femoral-sentado', 'peso-muerto-rumano'], 'Glúteo': ['hip-thrust'], Brazo: ['triceps-polea', 'triceps-sobre-cabeza'], 'Pierna baja': ['elevacion-talones', 'elevacion-puntas'] };
   Object.keys(AREAS).forEach((a) => AREAS[a].forEach((k) => { exercises[k].area = a; }));
 
   const levels = {

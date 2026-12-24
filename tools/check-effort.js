@@ -23,8 +23,28 @@ const KNOWN = [
   ['peso-muerto-rumano', 'hip', (k) => at(0.8, 1)(k) && rises(k) && k.monotone && k.min / k.max < 0.5, 'bar and trunk are farthest from the hip at the bottom'],
   ['peso-muerto-rumano', 'spine', (k) => at(0.8, 1)(k) && k.monotone, 'the back holds more the more it leans'],
   ['elevacion-talones', 'ankle', (k) => at(0, 0.4)(k) && k.load(1) < 0.6 * k.load(0), 'the ankle is farthest behind the ball of the foot with the heel low'],
-  ['elevacion-puntas', 'ankle', (k) => at(0.05, 0.4)(k) && k.load(1) < k.load(0.2) && k.load(1) > 0.25, 'the lever over the heel shortens as the toes come up; the floor carries them at rest']
+  ['elevacion-puntas', 'ankle', (k) => at(0.05, 0.4)(k) && k.load(1) < k.load(0.2) && k.load(1) > 0.25, 'the lever over the heel shortens as the toes come up; the floor carries them at rest'],
+  ['hip-thrust', 'hip', (k) => at(0, 0.4)(k) && k.load(1) < 0.8 * k.load(0) && k.load(1) > 0.3, 'measured: largest just after turning, smaller towards the top but never zero (Brazil 2021, Otsuka 2021)'],
+  ['hip-thrust', 'knee', (k) => k.min > 0.1, 'measured: the knee extensors work all the way (Otsuka 2021)'],
+  ['hip-thrust', 'spine', (k) => k.load(1) < k.load(0), 'measured: the low back is loaded most just after turning (Brazil 2021, Otsuka 2021)'],
+  ['triceps-polea', 'elbow', (k) => at(0.1, 0.5)(k) && k.load(1) < 0.65 * k.max, 'the forearm crosses the line of the cable near a right angle and lines up with it at the end'],
+  ['triceps-sobre-cabeza', 'elbow', (k) => at(0.15, 0.6)(k) && k.load(0) > 0.6 * k.max, 'the cable from low and behind still loads the elbow when it is fully bent']
 ];
+
+/* Standing with a cable, the body must not tip over: where the floor pushes has to fall between the heels and the balls of the feet. */
+function balance(ex) {
+  const k = ex.kin, prep = K.prepare(k), V = K.v, M = E.ASSUME.body, kg = k.raise > 90 ? E.ASSUME.triceps.over : E.ASSUME.triceps.cable; let lo = 9, hi = -9, from = 9, to = -9;
+  for (let i = 0; i <= 20; i++) {
+    const p = K.pose(i / 20, prep), d = V.norm(V.sub([0, k.pulley[0], k.pulley[1]], p.bar)); let mz = 0; const add = (q, w) => { mz += q[2] * w; };
+    E.trunkParts(p).forEach((q) => add(q[0], q[1]));
+    for (const sd of [1, -1]) {
+      const L = p.legs[sd]; E.armParts(p.sides[sd]).forEach((q) => add(q[0], q[1])); from = Math.min(from, L.A[2] - 0.04); to = Math.max(to, L.A[2] + 0.14);
+      add(V.lerp3(L.K, L.A, E.SEG.shank[1]), E.SEG.shank[0] * M); add(V.lerp3(L.H, L.K, E.SEG.thigh[1]), E.SEG.thigh[0] * M); add([0, 0, L.A[2] + 0.05], E.SEG.foot * M);
+    }
+    const at = (mz - kg * (p.bar[2] * d[1] - p.bar[1] * d[2])) / (M - kg * d[1]); lo = Math.min(lo, at); hi = Math.max(hi, at);
+  }
+  console.log('  balance: floor pushes at z ' + lo.toFixed(3) + ' to ' + hi.toFixed(3) + ', feet ' + from.toFixed(2) + ' to ' + to.toFixed(2)); ok(lo > from && hi < to, 'the figure would tip over');
+}
 
 Object.keys(D.exercises).forEach((key) => {
   const ex = D.exercises[key], m = E.model(ex, K.prepare(ex.kin)), T = ex.tempo.con + ex.tempo.hold + ex.tempo.ecc + ex.tempo.stretch, before = fails;
@@ -54,6 +74,13 @@ Object.keys(D.exercises).forEach((key) => {
     ok(test(k), joint + ': ' + why); console.log('  ' + joint.padEnd(9) + 'peak at s ' + k.s.toFixed(2) + (k.lifting ? ' lifting' : ' not lifting') + ', load ' + k.load(0).toFixed(2) + ' → ' + k.load(1).toFixed(2) + ' (' + why + ')');
   });
   if (print) for (const j in m.joints) console.log('  ' + j.padEnd(9), Array.from({ length: 26 }, (_, i) => String(Math.round(99 * E.intensity(m, j + ':1', K.timeline(i / 26, ex.tempo)))).padStart(3)).join(''));
+
+  if (ex.kin.type === 'triceps') balance(ex);
+  if (ex.kin.type === 'thrust') for (let i = 0; i <= 10; i++) {   // moments of everything about the edge of the bench, one side: they must cancel
+    const V = K.v, p = K.pose(i / 10, K.prepare(ex.kin)), L = p.legs[1], C = K.toWorld(p.fr, [0, 0.36, -0.074]), M = E.ASSUME.body, f = E.thrust(p), g = (q, w) => -(q[2] - C[2]) * -w * 9.81;
+    let sum = V.cross(V.sub(f.at, C), f.force)[0] + g(p.bar, E.ASSUME.thrust.bar / 2); E.trunkParts(p).forEach((q) => { sum += g(q[0], q[1] / 2); }); E.armParts(p.sides[1]).forEach((q) => { sum += g(q[0], q[1]); });
+    sum += g(V.lerp3(L.K, L.A, E.SEG.shank[1]), E.SEG.shank[0] * M) + g(V.lerp3(L.H, L.K, E.SEG.thigh[1]), E.SEG.thigh[0] * M) + g(f.at, E.SEG.foot * M); ok(Math.abs(sum) < 0.5, 'hip thrust out of balance by ' + sum.toFixed(1) + ' N·m at ' + i / 10);
+  }
 
   /* texts */
   const ids = []; ex.findings.forEach((f) => { ids.push(...(f.src || [])); ok(D.levels[f.level], 'unknown level ' + f.level); ok(f.level === 'hipotesis' || f.src.length, 'no source: ' + f.title); if (f.level === 'moderada') ok(f.src.length > 1, 'moderate with one source: ' + f.title); });

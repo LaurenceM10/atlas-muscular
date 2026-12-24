@@ -86,7 +86,10 @@
     'curl-femoral-sentado': { 'Alinea la rodilla': 'pre', 'Empieza con las piernas': 'stretch', 'Lleva los talones': 'con', 'Vuelve frenando': 'ecc' },
     'peso-muerto-rumano': { 'Lleva la cadera': 'con', 'Barra pegada': 'all', 'Rodillas algo': 'all' },
     'elevacion-talones': { 'Baja el talón': 'stretch', 'Rodillas estiradas': 'all', 'Sube todo': 'con', 'Baja frenando': 'ecc' },
-    'elevacion-puntas': { 'Cuanto más lejos': 'pre', 'Sube las puntas': 'con', 'No dobles': 'all', 'Baja frenando': 'ecc' }
+    'elevacion-puntas': { 'Cuanto más lejos': 'pre', 'Sube las puntas': 'con', 'No dobles': 'all', 'Baja frenando': 'ecc' },
+    'hip-thrust': { 'Apoya el borde': 'pre', 'Sube empujando': 'con', 'Barbilla recogida': 'all', 'Baja frenando': 'ecc' },
+    'triceps-polea': { 'Codos junto': 'all', 'Estira hasta casi': 'con', 'Sube frenando': 'ecc', 'Inclina un poco': 'pre' },
+    'triceps-sobre-cabeza': { 'De espaldas': 'pre', 'Brazos al lado': 'all', 'Estira los codos': 'con', 'Vuelve frenando': 'ecc' }
   };
   const PHASES = ['con', 'hold', 'ecc', 'stretch'];
   function cuePhase(c) {
@@ -536,6 +539,7 @@
       if (flat || L.toePitch != null) { _q.set(Math.sin((L.toePitch || 0) / 2), 0, 0, Math.cos((L.toePitch || 0) / 2)); setPivot(tb, _q, [ankle[0], AB.meta.floor, BODY.ballZ], L.ball); } else tb.copy(JM[SI['foot' + s]]);
     });
   }
+  const _t2 = new THREE.Quaternion(), _t3 = new THREE.Quaternion(), MAX_TWIST = 1.31;   // 75°, more than any other exercise reaches
   function poseBody(ctx, MF) {
     JM[0].copy(MF);
     _qf.setFromRotationMatrix(MF);
@@ -547,8 +551,13 @@
       /* upper half of the arm: swing only; lower half: twist as well, to spread the rotation */
       _t.set(B.u[0], B.u[1], B.u[2]).applyQuaternion(_q).applyQuaternion(_qf);
       _qs.setFromUnitVectors(_t.normalize(), v3(c.u)).multiply(_qf).multiply(_q);
-      setPivot(JM[SI['armA' + s]], _qs, B.gh, c.S);
       setRigid(JM[SI['armB' + s]], B.gh, B.u, B.f, B.l, c.S, c.u, c.f, c.lat);
+      /* With the arm straight overhead that twist nears half a turn and would wring the arm: what goes over MAX_TWIST is taken by the upper half too. */
+      _t2.setFromRotationMatrix(JM[SI['armB' + s]]).multiply(_t3.copy(_qs).conjugate());
+      let tw = 2 * Math.atan2(_t2.x * c.u[0] + _t2.y * c.u[1] + _t2.z * c.u[2], _t2.w); if (tw > Math.PI) tw -= 2 * Math.PI; else if (tw < -Math.PI) tw += 2 * Math.PI;
+      const over = Math.sign(tw) * Math.max(0, Math.abs(tw) - MAX_TWIST);
+      if (over) _qs.premultiply(_t2.setFromAxisAngle(_t.set(c.u[0], c.u[1], c.u[2]), over));
+      setPivot(JM[SI['armA' + s]], _qs, B.gh, c.S);
       /* forearm: near the elbow it follows the hinge; near the wrist it follows the hand (pronation) */
       setRigid(JM[SI['foreA' + s]], B.el, B.vv, B.f2, B.l, c.E, c.v, V.mul(V.cross(c.v, c.lat), sd), c.lat);
       const tp = V.norm(V.sub(c.hx, V.mul(c.v, V.dot(c.hx, c.v))));
@@ -667,6 +676,7 @@
     tibAnt: { F: 8, tend: [0.0, 0.05, 0.5, 0.68] }, extDig: { F: 6, tend: [0.0, 0.06, 0.55, 0.74] },
     gastroc: { F: 9, tend: [0.04, 0.12, 0.78, 0.95] }, soleus: { F: 8, tend: [0.03, 0.1, 0.7, 0.9] },
     teres: { F: 10, tend: [0.03, 0.12, 0.78, 0.93] }, deltP: { F: 30, tend: [0.03, 0.09, 0.84, 0.96] }, deltA: { F: 30, tend: [0.03, 0.09, 0.84, 0.96] }, deltM: { F: 30, tend: [0.03, 0.09, 0.84, 0.96] }, _scm: { F: 8, tend: [0.05, 0.2, 0.85, 0.97] },
+    triLong: { F: 11, tend: [0.0, 0.10, 0.74, 0.92] }, triLat: { F: 11, tend: [0.0, 0.06, 0.76, 0.95] }, triMed: { F: 8, tend: [0.0, 0.05, 0.86, 0.98] }, _triTendon: { F: 6, tend: [0, 0, 0, 0.01] },
     biceps: { F: 14, tend: [0.06, 0.20, 0.80, 0.93] }, triceps: { F: 16, tend: [0.04, 0.14, 0.70, 0.90] },
     brach: { F: 10, tend: [0.02, 0.08, 0.80, 0.94] }, brad: { F: 10, tend: [0.02, 0.08, 0.58, 0.80] }, forearm: { F: 12, tend: [0.02, 0.08, 0.55, 0.80] }
   };
@@ -937,12 +947,12 @@
   const spanOf = (f, g) => { const a = g(RIDX[f] * 3), b = g(RIDX[f + 1] * 3), c = g(RIDX[f + 2] * 3); return [Math.min(a, b, c), Math.max(a, b, c)]; };
   /* The skin around a thigh or a shin, filed by the distance along the bone. Shared by all the muscles of that limb. */
   const slabs = {};
-  function limbSlabs(a, b, sd, F) {
+  function limbSlabs(a, b, sd, F, ofArm) {   // ofArm: the skin of the arm instead of that of the leg
     const Ax = F.A[0], Ay = F.A[1], Az = F.A[2], ux = F.ax[0], uy = F.ax[1], uz = F.ax[2], t = (v) => ((RP[v] - Ax) * ux + (RP[v + 1] - Ay) * uy + (RP[v + 2] - Az) * uz) / F.L;
     return (slabs[a + b + sd] = slabs[a + b + sd] || new E.Slabs(TRIS, (f) => {
       const vi = RIDX[f], v = vi * 3, l = t(v) * F.L; if (l < -0.2 * F.L || l > 1.2 * F.L || RP[v] * sd < -0.01) return null;
       let arm = 0; for (let k = 0; k < 4; k++) if (ARMSEG[RSI[vi * 4 + k]]) arm += RSW[vi * 4 + k];
-      if (arm > 0.2 || Math.hypot(RP[v] - Ax - ux * l, RP[v + 1] - Ay - uy * l, RP[v + 2] - Az - uz * l) >= 0.2) return null;
+      if ((ofArm ? arm < 0.25 : arm > 0.2) || Math.hypot(RP[v] - Ax - ux * l, RP[v + 1] - Ay - uy * l, RP[v + 2] - Az - uz * l) >= 0.2) return null;
       return spanOf(f, t);
     }, 120));
   }
@@ -974,7 +984,7 @@
         const r = rowsAt(def.rows, al), th = (r[1] + (r[2] - r[1]) * ac) * Math.PI / 180;
         return [V.add(F.A, V.mul(F.ax, r[0] * F.L)), V.add(V.mul(F.fwd, Math.cos(th)), V.mul(F.lat, Math.sin(th)))];
       };
-      const S = limbSlabs(def.a, def.b, sd, F); near = (r, al) => S.near(rowsAt(def.rows, al)[0]);
+      const S = limbSlabs(def.a, def.b, sd, F, def.arm); near = (r, al) => S.near(rowsAt(def.rows, al)[0]);
     }
     this.rest = new Float32Array(n * 3); this.si = new Uint16Array(n * 4); this.sw = new Float32Array(n * 4); this.ac = new Float32Array(n * 2);
     const ok = new Uint8Array(n), skinN = new Float32Array(n * 3), kpk = def.peak ? Math.log(0.5) / Math.log(def.peak) : 1;
@@ -1076,6 +1086,17 @@
       thick: 0.012, peak: 0.36, bip: true, penn: 0.5, flat: 0.5, tendonThin: 0.6, nu: 12, nv: 40 },
     { key: 'extDig', a: 'knee', b: 'ankle', rows: [[0.07, 44, 60], [0.28, 47, 72], [0.5, 42, 64], [0.7, 24, 40], [0.95, 2, 15]],
       thick: 0.008, peak: 0.42, penn: 0.35, flat: 0.55, tendonThin: 0.62, nu: 10, nv: 36 }
+  ];
+  /* Triceps head by head, on the skin of the arm: 180 is the back of it, 90 the outer side. The long head comes down the inner side from the
+     armpit, the lateral one the outer side, higher up; both run into the flat tendon over the elbow, with the medial head showing low beside it. */
+  const ARM_MUSCLES = [
+    { key: 'triLong', a: 'gh', b: 'elbow', arm: true, rows: [[0.16, 196, 232], [0.32, 184, 250], [0.5, 182, 254], [0.66, 188, 244], [0.80, 188, 218]],
+      thick: 0.010, peak: 0.45, penn: -0.35, flat: 0.55, tendonThin: 0.78, nu: 14, nv: 34 },
+    { key: 'triLat', a: 'gh', b: 'elbow', arm: true, rows: [[0.24, 128, 166], [0.36, 104, 179], [0.52, 98, 178], [0.68, 108, 170], [0.82, 132, 166]],
+      thick: 0.010, peak: 0.42, penn: 0.4, flat: 0.55, tendonThin: 0.8, nu: 14, nv: 32 },
+    { key: 'triMed', a: 'gh', b: 'elbow', arm: true, rows: [[0.60, 236, 262], [0.72, 216, 264], [0.84, 206, 250], [0.95, 200, 224]], thick: 0.006, peak: 0.5, penn: -0.4, flat: 0.55, nu: 10, nv: 22 },
+    { key: 'triMed', a: 'gh', b: 'elbow', arm: true, rows: [[0.70, 98, 116], [0.80, 106, 142], [0.90, 122, 156], [0.96, 140, 160]], thick: 0.005, peak: 0.5, penn: 0.4, flat: 0.55, nu: 10, nv: 18 },
+    { key: '_triTendon', a: 'gh', b: 'elbow', arm: true, rows: [[0.52, 178, 184], [0.66, 166, 192], [0.80, 160, 200], [0.98, 162, 198]], thick: 0.003, nu: 8, nv: 18 }
   ];
 
   const belly = (v, p) => 0.16 + 0.84 * Math.pow(Math.sin(Math.PI * v), p || 0.75);
@@ -1207,7 +1228,7 @@
     })));
   }
   buildMuscles(-1); buildMuscles(1);
-  [-1, 1].forEach((sd) => TRUNK_MUSCLES.concat(LEG_MUSCLES).forEach((def) => register(def.key, sd, null, () => new Overlay(def, sd))));
+  [-1, 1].forEach((sd) => TRUNK_MUSCLES.concat(LEG_MUSCLES, ARM_MUSCLES).forEach((def) => register(def.key, sd, null, () => new Overlay(def, sd))));
 
   /* ---------- applying a pose ---------- */
   const HUD_DEFAULT = [['Hombro', 'shoulder'], ['Codo', 'elbow'], ['Torso', 'lean']];
@@ -1234,8 +1255,8 @@
     };
   }
 
-  const TENDON_OF = { _quadTendon: 'rectFem', _achilles: 'gasMed' };   // tendons shown along with a muscle
-  const LAYER = { erector: -3, rhomb: -2, infra: -1, soleus: -1, semimem: -1, adductor: -2, _quadTendon: 1, _achilles: 1 };   // deep ones are drawn first, so that borders blend with what is under them
+  const TENDON_OF = { _quadTendon: 'rectFem', _achilles: 'gasMed', _triTendon: 'triLong' };   // tendons shown along with a muscle
+  const LAYER = { erector: -3, rhomb: -2, infra: -1, soleus: -1, semimem: -1, adductor: -2, triMed: -1, _quadTendon: 1, _achilles: 1, _triTendon: 1 };   // deep ones are drawn first, so that borders blend with what is under them
   const usedBy = (ex) => Object.keys(RECIPE).filter((k) => ex.muscles[TENDON_OF[k] || k]).sort((a, b) => (LAYER[a] || 0) - (LAYER[b] || 0));
 
   /* Solves the pose at s for an exercise and its machine: the matrices go to JM and then to the sample. Returns the frames the muscles need. */

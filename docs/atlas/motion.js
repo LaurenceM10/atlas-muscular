@@ -18,7 +18,9 @@
     jalon: { look: [-0.10, -0.02], press: 0.6, lag: 0.05 }, remo: { look: [0.03, -0.03], press: 0.5, lag: 0.05 },
     hack: { look: [0, 0.03], press: 1, lag: 0 }, hackProfunda: { look: [0, 0.04], press: 1, lag: 0 },
     extension: { look: [0.10, 0.05], press: 0.8, lag: 0 }, curl: { look: [0.05, 0.09], press: 0.8, lag: 0 },
-    rumano: { look: [0, -0.05], press: 0.8, lag: 0.035 }, gemelo: { look: [0, -0.02], press: 1, lag: 0 }, tibial: { look: [0.08, 0.10], press: 0, lag: 0 }
+    rumano: { look: [0, -0.05], press: 0.8, lag: 0.035 }, gemelo: { look: [0, -0.02], press: 1, lag: 0 }, tibial: { look: [0.08, 0.10], press: 0, lag: 0 },
+    empuje: { look: [0.38, 0.78], press: 0.2, lag: 0 },   // the eyes stay ahead, so the chin tucks as the trunk comes level
+    triceps: { look: [0.06, 0.10], press: 0.5, lag: 0 }, tricepsAlto: { look: [0.02, 0], press: 0.3, lag: 0 }
   }, STILL = { look: [0, 0], press: 0.5, lag: 0 };
 
   /* 0 → 1 between moments a and b of a loop of length 1, back to 0 between c and d. a may be negative and d may be over 1. */

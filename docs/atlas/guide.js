@@ -39,6 +39,16 @@
     const L = p.legs[1], x = L.H[0], bar = flat(x, p.bar);
     return { J: L.H, ref: dirYZ(L.K, L.H), mov: p.fr.U, deg: p.angles.hip, chain: [add(L.H, mul(p.fr.U, 0.5)), L.H, L.K, L.A], P: bar, Q: L.H, Fo: bar, Fd: [0, -1, 0] };
   };
+  /* Hip thrust: the bar lies on the hip, so what has a lever there is the push of the floor on the feet, from the same calculation as the effort. */
+  const thrust = (p) => {
+    const L = p.legs[1], x = L.H[0], F = window.EFFORT.thrust(p);
+    return { J: L.H, ref: dirYZ(L.K, L.H), mov: p.fr.U, deg: p.angles.hip, chain: [add(L.H, mul(p.fr.U, 0.42)), L.H, L.K, L.A], P: flat(x, p.bar), Fo: flat(x, F.at), Fd: dirYZ([0, 0, 0], F.force) };
+  };
+  /* Triceps at the cable: the elbow against the line of the cable, both brought to the vertical plane of the forearm. */
+  const elbow = (p, k) => {
+    const r = p.sides[1];
+    return { J: r.E, ref: dirYZ(r.S, r.E), mov: dirYZ(r.E, r.W), deg: p.angles.elbow, chain: [r.S, r.E, r.W], P: r.W, Fo: r.W, Fd: dirYZ(p.bar, [0, k.pulley[0], k.pulley[1]]), Jl: flat(r.W[0], r.E) };
+  };
   /* Feet: the angle is measured from a foot square to the shin; positive with the toes down. */
   const foot = (toHeel, toToe, trace, push) => (p) => {
     const L = p.legs[1], x = L.A[0], f = Math.atan2(-L.foot[1], L.foot[2]) - Math.atan2(0.447, 0.894), sole = [0, -Math.sin(f), Math.cos(f)];
@@ -75,7 +85,16 @@
       ecc: 'Baja frenando, sin rebotar.', stretch: 'Talón por debajo del escalón: quédate un momento ahí.' } },
     'elevacion-puntas': { get: foot(-0.035, 0.25, 'toe', (p, L) => dirYZ(L.pivot, L.H)), joint: 'tobillo', load: 'apoyo', R: 0.1, cm: false, say: {
       con: 'Sube las puntas, apoyado solo en los talones.', hold: 'Puntas arriba; ni la rodilla ni la cadera se mueven.',
-      ecc: 'Baja frenando hasta que la punta casi toque el suelo.', stretch: 'Pies planos, piernas estiradas.' } }
+      ecc: 'Baja frenando hasta que la punta casi toque el suelo.', stretch: 'Pies planos, piernas estiradas.' } },
+    'hip-thrust': { get: thrust, joint: 'cadera', load: 'suelo', push: true, R: 0.15, cm: false, say: {
+      con: 'Empuja el suelo con todo el pie y sube la cadera.', hold: 'Torso horizontal, tibias verticales y glúteo apretado.',
+      ecc: 'Baja frenando, con la barbilla recogida.', stretch: 'Cadera abajo, sin apoyarte en el suelo.' } },
+    'triceps-polea': { get: elbow, joint: 'codo', load: 'cable', R: 0.12, cm: true, say: {
+      con: 'Baja la barra; los codos se quedan pegados al costado.', hold: 'Brazos casi estirados, tríceps apretado.',
+      ecc: 'Sube frenando, sin que los codos se adelanten.', stretch: 'Manos a la altura del pecho, codos quietos.' } },
+    'triceps-sobre-cabeza': { get: elbow, joint: 'codo', load: 'cable', R: 0.12, cm: true, say: {
+      con: 'Estira los codos; los brazos no se mueven.', hold: 'Brazos casi estirados, por encima de la cabeza.',
+      ecc: 'Deja que la barra vuelva detrás de la cabeza, frenando.', stretch: 'Codos bien doblados: ahí la cabeza larga está más estirada.' } }
   };
 
   /* ---------- table of poses ---------- */

@@ -428,7 +428,69 @@
     return { k, travel: Math.abs(b.fr.o[1] - a.fr.o[1]), barTop: a.bar, barBot: b.bar, s0: 0.002 };
   }
 
-  const KINDS = { row: [prepareRow, poseRow], squat: [prepareSquat, poseSquat], knee: [prepareKnee, poseKnee], hinge: [prepareHinge, (s, p) => hingePose(s, p.k)], ankle: [prepareAnkle, (s, p) => anklePose(s, p.k)] }, PULL = [preparePull, posePull];
+  /* ---------- barbell hip thrust: the upper back turns on the edge of a bench, the feet stay on the floor, the bar rides in the fold of the hips ---------- */
+  /* What the body measures where things rest on it, pressed in a little: back → bench, belly and thigh → middle of the bar with its pad. */
+  const REST_BACK = 0.074, FOLD = { trunk: 0.172, thigh: 0.13 };
+  function thrustPose(s, k, za) {
+    const lean = rad(lerp(k.leanBot, k.leanTop, s)), f0 = frame(lean, [0, 0, 0]), r = k.edge;
+    /* the back is flat and rolls on the rounded edge without slipping */
+    const at = k.contactY + r * (lean - rad(k.leanTop)), o = add([0, k.benchY - r, k.benchZ], add(mul(f0.F, r + REST_BACK), mul(f0.U, -at)));
+    const fr = frame(lean, o), out = { s, lean, fr, sides: {}, legs: {}, head: toWorld(fr, BODY.headC), upRot: 0 }, dx = k.ankleHalf - BODY.hipHalf;
+    const z = za != null ? za : o[2] + Math.sqrt(BODY.thigh * BODY.thigh + BODY.shin * BODY.shin - 2 * BODY.thigh * BODY.shin * Math.cos(rad(180 - k.kneeTop)) - dx * dx - Math.pow(o[1] - BODY.ankleH, 2));
+    const t = rad(k.toeOut), ft = footPitch(0);
+    for (const side of [-1, 1]) {
+      const H = toWorld(fr, [side * BODY.hipHalf, 0, 0]), A = [side * k.ankleHalf, BODY.ankleH, z];
+      out.legs[side] = { H, A, K: solveElbow(H, A, BODY.thigh, BODY.shin, norm([side * k.kneeOut, 1, 0.25])), foot: [side * ft[2] * Math.sin(t), ft[1], ft[2] * Math.cos(t)] };
+    }
+    /* The bar touches the belly and, once the hip is bent enough, the thighs too, which push it up the belly. */
+    const L = out.legs[1], th = norm([0, L.K[1] - L.H[1], L.K[2] - L.H[2]]), bend = Math.acos(Math.max(-1, Math.min(1, -dot(fr.U, th))));
+    const y = (FOLD.thigh - FOLD.trunk * Math.cos(bend)) / Math.max(0.05, Math.sin(bend)), w = 0.018, by = k.barY + w * Math.log(1 + Math.exp((y - k.barY) / w));
+    out.bar = toWorld(fr, [0, by, FOLD.trunk]); out.barLocal = [0, by, FOLD.trunk];
+    for (const side of [-1, 1]) {
+      const G = [side * BODY.shoulderHalf, BODY.shoulderY, BODY.shoulderZ || 0], S = toWorld(fr, G), W = [side * k.gripHalf, out.bar[1], out.bar[2]], P = k.armPole;
+      out.sides[side] = { side, G, S, W, E: solveElbow(S, W, BODY.upperArm, BODY.forearm, dirWorld(fr, [side * P[0], P[1], P[2]])), sc: scapula(G, side, 0, 0) };
+    }
+    out.angles = Object.assign(armAngles(out.sides[1], fr), { knee: legAngles(L.H, L.K, L.A), hip: deg(bend), lean: deg(lean) });
+    return out;
+  }
+  function prepareThrust(k) {
+    const za = thrustPose(1, k).legs[1].A[2], a = thrustPose(0, k, za), b = thrustPose(1, k, za);
+    return { k, za, travel: b.bar[1] - a.bar[1], barTop: b.bar, barBot: a.bar, s0: 0.002 };
+  }
+
+  /* ---------- triceps at the cable, standing: only the elbow moves. The arm hangs beside the trunk (pushdown) or points up beside the head (overhead) ---------- */
+  /* raise: how far the arm is lifted from hanging (degrees, forward and up). The forearm goes on in the same sense as the elbow bends. */
+  function prepareTriceps(k) {
+    const a = rad(k.shin), b = rad(k.thigh), dx = k.ankleHalf - BODY.hipHalf, lean = rad(k.lean);
+    const ls = Math.sqrt(BODY.shin * BODY.shin - dx * dx / 4), lt = Math.sqrt(BODY.thigh * BODY.thigh - dx * dx / 4);
+    /* split: one foot ahead of the hips and the other behind (metres), the rear leg nearly straight. Against a pull from behind, that is what keeps the balance. */
+    const far = k.split && Math.sqrt(BODY.thigh * BODY.thigh + BODY.shin * BODY.shin + 2 * BODY.thigh * BODY.shin * Math.cos(rad(k.rearKnee)) - dx * dx - k.split[1] * k.split[1]);
+    const fr = frame(lean, k.split ? [0, BODY.ankleH + far, 0] : [0, BODY.ankleH + ls * Math.cos(a) + lt * Math.cos(b), ls * Math.sin(a) - lt * Math.sin(b)]), legs = {}, arms = {}, r = rad(k.raise), t = rad(k.toeOut), ft = footPitch(0);
+    for (const side of [-1, 1]) {
+      const H = toWorld(fr, [side * BODY.hipHalf, 0, 0]), A = [side * k.ankleHalf, BODY.ankleH, k.split ? k.split[side > 0 ? 1 : 0] : 0];
+      legs[side] = { H, A, K: solveElbow(H, A, BODY.thigh, BODY.shin, norm([side * 0.12, 0, 1])), foot: [side * ft[2] * Math.sin(t), ft[1], ft[2] * Math.cos(t)] };
+      const G = [side * (BODY.shoulderHalf + k.scap[0]), BODY.shoulderY + k.scap[1], (BODY.shoulderZ || 0) + k.scap[2]], out = Math.sin(rad(k.elbowOut)), c = Math.cos(rad(k.elbowOut));
+      const S = toWorld(fr, G), E = add(S, mul(dirWorld(fr, [side * out, -Math.cos(r) * c, Math.sin(r) * c]), BODY.upperArm));
+      arms[side] = { side, G, S, E, sc: scapula(G, side, rad(k.upRot), 0) };
+    }
+    const prep = { k, lean, fr, legs, arms, L0: 0, s0: 0.002 }; prep.L0 = poseTriceps(0, prep).pull;
+    const p0 = poseTriceps(0, prep), p1 = poseTriceps(1, prep);
+    return Object.assign(prep, { travel: p1.pull, barTop: p0.bar, barBot: p1.bar });   // travel: cable drawn out, which is what lifts the stack
+  }
+  function poseTriceps(s, prep) {
+    const k = prep.k, fr = prep.fr, a = rad(k.raise + lerp(k.bendStart, k.bendEnd, s)), out = { s, lean: prep.lean, fr, sides: {}, legs: prep.legs, head: toWorld(fr, BODY.headC), upRot: rad(k.upRot) };
+    for (const side of [-1, 1]) {
+      const m = prep.arms[side], dx = k.gripHalf - Math.abs(m.E[0]), q = Math.sqrt(BODY.forearm * BODY.forearm - dx * dx), d = dirWorld(fr, [0, -Math.cos(a) * q, Math.sin(a) * q]);
+      out.sides[side] = Object.assign({ W: [side * k.gripHalf, m.E[1] + d[1], m.E[2] + d[2]] }, m);
+    }
+    const W = out.sides[1].W, L = out.legs[1]; out.bar = [0, W[1], W[2]];
+    out.pull = Math.hypot(W[1] - k.pulley[0], W[2] - k.pulley[1]) - prep.L0;
+    out.angles = Object.assign(armAngles(out.sides[1], fr), { knee: legAngles(L.H, L.K, L.A), hip: 180 - deg(Math.acos(Math.max(-1, Math.min(1, dot(fr.U, norm(sub(L.K, L.H))))))), lean: deg(prep.lean) });
+    return out;
+  }
+
+  const KINDS = { row: [prepareRow, poseRow], squat: [prepareSquat, poseSquat], knee: [prepareKnee, poseKnee], hinge: [prepareHinge, (s, p) => hingePose(s, p.k)], ankle: [prepareAnkle, (s, p) => anklePose(s, p.k)],
+    thrust: [prepareThrust, (s, p) => thrustPose(s, p.k, p.za)], triceps: [prepareTriceps, poseTriceps] }, PULL = [preparePull, posePull];
   const prepare = (k) => (KINDS[k.type] || PULL)[0](k);
   const pose = (s, prep) => (KINDS[prep.k.type] || PULL)[1](s, prep);
 
@@ -456,7 +518,12 @@
     /* up: heaviest at the bottom, where the trunk is flattest, so it starts slowly and the hips finish */
     rumano: { con: [[0, 0.5, 0.26], [0.2, 0.84, 0.44], [0.5, 1.08, 0.30]], ecc: [[0.02, 0.62, 0.32], [0.26, 0.92, 0.42], [0.54, 1.14, 0.26]] },
     gemelo: { con: [[0, 0.58, 0.42], [0.2, 0.84, 0.34], [0.5, 1.12, 0.24]], ecc: steady(0, 1.08, 4) },
-    tibial: { con: [[0, 0.64, 0.44], [0.24, 0.92, 0.36], [0.56, 1.16, 0.20]], ecc: steady(0, 1.08, 4) }
+    tibial: { con: [[0, 0.64, 0.44], [0.24, 0.92, 0.36], [0.56, 1.16, 0.20]], ecc: steady(0, 1.08, 4) },
+    /* off the floor side it starts firmly; the hips finish slowly into the squeeze */
+    empuje: { con: [[0, 0.56, 0.36], [0.18, 0.84, 0.38], [0.48, 1.12, 0.26]], ecc: steady(0, 1.06, 5) },
+    triceps: { con: [[0, 0.56, 0.38], [0.18, 0.84, 0.36], [0.48, 1.12, 0.26]], ecc: steady(0, 1.06, 5) },
+    /* overhead: easy out of the stretch */
+    tricepsAlto: { con: [[0, 0.62, 0.36], [0.22, 0.88, 0.38], [0.52, 1.12, 0.26]], ecc: steady(0, 1.08, 5) }
   };
   const moveOf = (tempo) => MOVES[tempo.move] || MOVES.base;
   function covered(stroke, u) {   // share of the stroke done at u

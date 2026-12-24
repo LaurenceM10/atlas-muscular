@@ -19,7 +19,9 @@
      squat       knee · hip · ankle · spine (the sled's push along the back)
      knee        knee
      hinge       hip · spine · shoulder (keeps the bar close) · scapBack · grip
-     ankle       ankle */
+     ankle       ankle
+     thrust      hip · knee · spine (between the bench and the hips) · grip
+     triceps     elbow (extensors) · shoulderDown (holds the arm down or forward) · shoulderUp (holds it up) · abs · spine · grip */
 (function (root) {
   'use strict';
   const K = root.KIN, V = K.v, B = K.BODY, G = 9.81, N = 96;
@@ -30,7 +32,8 @@
     row: { cable: 50 },
     squat: { sled: 100 },           // kg on the rails, without friction; the feet push at mid-foot
     knee: { torque: 45 },           // N·m per leg from a ROUND cam: the same at every angle (real machines vary; many use a shaped cam)
-    hinge: { bar: 80 }, ankle: { pads: 80 },
+    hinge: { bar: 80 }, ankle: { pads: 80 }, thrust: { bar: 100, knee: 20 },
+    triceps: { cable: 20, over: 13 },   // kg on the stack; overhead people use about a third less (Maeo 2023)
     brace: 40,                      // N·m the trunk muscles hold on both sides to keep the spine still, on top of what the load asks
     toesOff: 0.2                    // tibialis raise: the floor stops carrying the toes over this first part of the way
   };
@@ -68,6 +71,20 @@
     return { at: sole, force, demand: { hip: Math.max(0, h0 + q * h1), knee: Math.max(0, k0 + q * k1), ankle: Math.max(0, -moment(sole, L.A, force)[0]), spine: push } };
   }
 
+  /* Hip thrust. The bench holds the upper back and the floor the feet. The upward push on the feet follows from balancing bar and body about the
+     edge of the bench; how much they also push forwards or backwards is the split between hip and knee that costs least. */
+  function thrust(p) {
+    const L = p.legs[1], k = ASSUME.thrust, X = 0, C = K.toWorld(p.fr, [0, 0.36, -0.074]), sole = [L.A[0], 0, L.A[2] + 0.05], g = (P, l) => l.reduce((m, q) => m + moment(q[0], P, q[1])[X], 0);
+    const shin = [V.lerp3(L.K, L.A, SEG.shank[1]), weight(SEG.shank[0] * M)], thigh = [V.lerp3(L.H, L.K, SEG.thigh[1]), weight(SEG.thigh[0] * M)], foot = [sole, weight(SEG.foot * M)], leg = [foot, shin, thigh];
+    const arms = armParts(p.sides[1]).map((q) => [q[0], weight(q[1])]), upper = trunkParts(p).map((q) => [q[0], weight(q[1] / 2)]).concat(arms), bar = [p.bar, weight(k.bar / 2)];   // one side of the body
+    const lift = moment(sole, C, [0, 1, 0])[X], f0 = [0, g(C, leg.concat(upper, [bar])) / -lift, 0], F = [0, -moment(sole, C, [0, 0, 1])[X] / lift, 1];   // F: a push forwards, with the lift that keeps the balance about the bench
+    const h0 = -g(L.H, [[sole, f0]].concat(leg)), h1 = -moment(sole, L.H, F)[X], k0 = g(L.K, [[sole, f0], foot, shin]), k1 = moment(sole, L.K, F)[X];
+    const q = leastEffort([h0, 0, 0], [h1, 0, 0], STRENGTH.hip, [k0, 0, 0], [k1, 0, 0], STRENGTH.knee), least = (ASSUME.thrust.knee - k0) / k1, held = k1 > 0 ? Math.max(q, least) : Math.min(q, least), force = V.add(f0, V.mul(F, held));
+    /* the low back carries what the legs' side does not: moments of the feet, the legs and the bar about it */
+    const low = K.toWorld(p.fr, [0, 0.10, -0.03]), spine = -2 * g(low, [[sole, force], bar].concat(leg));
+    return { at: sole, force, demand: { hip: Math.max(0, h0 + held * h1), knee: Math.max(0, k0 + held * k1), spine: Math.max(0, spine), grip: 1 } };
+  }
+
   /* Each returns the demand on every joint of one side at pose p. Signs: positive = the muscles listed for that joint must work. */
   const LOADS = {
     arms: function (p, k, kg, pulley, hook) {
@@ -88,6 +105,18 @@
     },
     pull: (p, k) => LOADS.arms(p, k, ASSUME.pull.cable, [0, 2.12, k.pulleyZ], [0, 0.06, 0]),
     row: (p, k) => LOADS.arms(p, k, ASSUME.row.cable, [0, k.lowPulley[0] - 0.043, k.lowPulley[1] - 0.025], [0, 0, 0.06]),
+
+    thrust: (p) => thrust(p).demand,
+    /* Only the elbow moves; the rest holds still against the cable. Moments about the axis across the body: + tips things forwards. */
+    triceps: function (p, k) {
+      const over = k.raise > 90, r = p.sides[1], T = (over ? ASSUME.triceps.over : ASSUME.triceps.cable) * G / 2, F = V.mul(V.norm(V.sub([0, k.pulley[0], k.pulley[1]], p.bar)), T), parts = armParts(r);
+      const flex = V.norm(V.cross(V.sub(r.E, r.S), V.sub(r.W, r.E))), low = K.toWorld(p.fr, [0, 0.10, -0.03]);
+      let ms = moment(r.W, r.S, F), me = moment(r.W, r.E, F), trunk = 2 * moment(r.W, low, F)[0];
+      parts.forEach((q, i) => { const w = weight(q[1]); ms = V.add(ms, moment(q[0], r.S, w)); if (i) me = V.add(me, moment(q[0], r.E, w)); trunk += 2 * moment(q[0], low, w)[0]; });
+      trunkParts(p).forEach((q) => { trunk += moment(q[0], low, weight(q[1]))[0]; });
+      /* lifting the arm forward and up turns it the other way (−x) */
+      return { elbow: Math.max(0, V.dot(me, flex)), shoulderDown: Math.max(0, -ms[0]), shoulderUp: Math.max(0, ms[0]), abs: Math.hypot(Math.max(0, -trunk), ASSUME.brace), spine: Math.hypot(Math.max(0, trunk), ASSUME.brace), grip: T };
+    },
 
     squat: function (p, k) { return platform(p, k).demand; },
 
@@ -120,7 +149,7 @@
     return SPEED.hold + ((up ? SPEED.lift : SPEED.lower) - SPEED.hold) * v;
   }
   /* The hand's grip and the trunk hold without changing length, so for them the speed of the lift makes no difference. */
-  const HOLDS = { grip: true, spine: true }, pace = (joint, lifts, tl) => (HOLDS[joint] ? SPEED.hold : speed(lifts, tl));
+  const HOLDS = { grip: true, spine: true, abs: true, shoulderDown: true, shoulderUp: true }, pace = (joint, lifts, tl) => (HOLDS[joint] ? SPEED.hold : speed(lifts, tl));
   function sample(curve, s) {
     const x = V.clamp01(s) * N, i = Math.min(N - 1, Math.floor(x)); return curve[i] + (curve[i + 1] - curve[i]) * (x - i);
   }
@@ -154,5 +183,5 @@
     let top = 0; for (let i = 0; i < m.main.length; i++) top = Math.max(top, intensity(m, m.main[i], tl)); return top;
   }
 
-  root.EFFORT = { model, intensity, drive, speed, ASSUME, SPEED, LOADS, platform };
+  root.EFFORT = { model, intensity, drive, speed, ASSUME, SPEED, LOADS, platform, thrust, armParts, trunkParts, SEG };
 })(typeof window !== 'undefined' ? window : globalThis);
